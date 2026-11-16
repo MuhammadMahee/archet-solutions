@@ -54,7 +54,7 @@ def check_page_access(user):
     permitted=allowed_pages(user)
     if page=='cases':
         suffix=request.path.removeprefix('/api/internal/cases').strip('/')
-        if suffix=='report':
+        if suffix in ('report', 'report/export'):
             page='case-report'
         elif suffix=='unread' or (not suffix and request.method=='GET' and request.args.get('folder')=='inbox'):
             page='inbox'

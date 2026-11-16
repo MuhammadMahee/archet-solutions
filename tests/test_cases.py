@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PIL import Image
+from openpyxl import load_workbook
 import psycopg
 from psycopg.rows import dict_row
 import pytest
@@ -65,11 +66,58 @@ def test_picture_orientation_is_preserved_and_metadata_removed():
 def test_unauthenticated_and_member_admin_routes(client):
     assert client.get('/api/internal/cases').status_code==401
     assert client.get('/api/internal/cases/recipients').status_code==401
+    assert client.get('/api/internal/cases/report/export').status_code==401
     login(client,'Member')
     assert client.get('/api/internal/cases/report').status_code==403
+    assert client.get('/api/internal/cases/report/export').status_code==403
     assert client.get('/api/internal/cases?folder=all').status_code==403
     assert write(client,'cases/'+str(uuid4())+'/review',{'status':'approved','revision':1},'PATCH').status_code==403
     assert client.post('/api/internal/cases',json=payload()).status_code==403
+
+
+def test_report_export_requires_report_grant_and_valid_dates(client,store):
+    store.db('portal_users','PATCH',{'page_access':['cases','inbox']},id='eq.'+store.admin['id'])
+    login(client,'OtherAdmin')
+    assert client.get('/api/internal/cases/report/export?start=2026-11-01&end=2026-11-15').status_code==403
+    store.db('portal_users','PATCH',{'page_access':['case-report']},id='eq.'+store.admin['id'])
+    for query in ('', '?start=invalid&end=2026-11-15', '?start=2026-11-15&end=2026-11-01'):
+        assert client.get('/api/internal/cases/report/export'+query).status_code==400
+
+
+def test_report_export_all_filtered_rows_and_safe_excel(client,store,case_db):
+    start=cases.today()-timedelta(days=2);end=cases.today()-timedelta(days=1)
+    rows=[]
+    for n in range(55):
+        rows.append((store.member['id'],'=Literal sender',str(uuid4()),start if n%2 else end,
+                     '00123','=Literal employee\x01','Payment Fraud',('pending','approved','not_approved')[n%3],None))
+    rows.extend((store.member['id'],'Excluded',str(uuid4()),day,'EXCLUDED','Outside range','Theft','pending',deleted)
+                for day,deleted in ((start-timedelta(days=1),None),(end+timedelta(days=1),None),(start,cases.today())))
+    with case_db.cursor() as cur:
+        cur.executemany('''insert into public.violation_cases(submitted_by,sender_name,request_id,violation_date,
+            employee_ntid,employee_name,case_type,status,deleted_at,subject,body)
+            values(%s,%s,%s,%s,%s,%s,%s,%s,%s,'Test','Test')''',rows)
+    store.db('portal_users','PATCH',{'page_access':['case-report']},id='eq.'+store.admin['id'])
+    login(client,'OtherAdmin')
+    query=f'?start={start}&end={end}'
+    report=client.get('/api/internal/cases/report'+query).json
+    assert len(report['rows'])==50 and report['has_more'] and report['total']==55
+    response=client.get('/api/internal/cases/report/export'+query+'&offset=50')
+    assert response.status_code==200
+    assert f'Case-Report-{start}-to-{end}.xlsx' in response.headers['Content-Disposition']
+    assert response.headers['Cache-Control']=='no-store'
+    book=load_workbook(BytesIO(response.data))
+    sheet=book['Violation details']
+    assert sheet.max_row==58
+    assert {row[0].value.date() for row in list(sheet)[3:]}=={start,end}
+    assert sheet['C4'].value=='00123' and sheet['C4'].data_type=='s'
+    assert sheet['B4'].value=='=Literal sender' and sheet['B4'].data_type=='s'
+    assert sheet['D4'].value=='=Literal employee' and sheet['D4'].data_type=='s'
+    assert book['Submission rankings']['C4'].value==55
+    assert sum(book['Submission rankings'].cell(4,col).value for col in (4,5,6))==55
+    empty=client.get(f'/api/internal/cases/report/export?start={end+timedelta(days=2)}&end={end+timedelta(days=2)}')
+    assert empty.status_code==200
+    empty_book=load_workbook(BytesIO(empty.data))
+    assert all(s.max_row==3 for s in empty_book)
 
 
 @pytest.fixture

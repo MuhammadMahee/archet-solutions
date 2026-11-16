@@ -287,6 +287,27 @@
   el('refresh').onclick=()=>load('cases').catch(error);
   el('inbox-refresh').onclick=()=>load('inbox').catch(error);
   el('report-filter').onsubmit=event=>{event.preventDefault();offsets['case-report']=0;loadReport().catch(error);};
+  el('report-excel').onclick=async()=>{
+    if(!admin()||!el('report-filter').reportValidity())return;
+    const start=el('report-start').value,end=el('report-end').value,version=epoch;
+    if(start>end){error(new Error('Select a valid date range.'));return;}
+    const button=el('report-excel');button.disabled=true;button.textContent='Downloading…';
+    try{
+      const response=await fetch('/api/internal/cases/report/export?'+new URLSearchParams({start,end}),{credentials:'same-origin'});
+      if(version!==epoch||!currentUser)return;
+      if(!response.ok){
+        const result=await response.json().catch(()=>({}));
+        if(response.status===401)signedOut('Your session has ended. Please sign in again.');
+        throw new Error(result.message||'The report could not be downloaded.');
+      }
+      const blob=await response.blob();
+      if(version!==epoch||!currentUser)return;
+      const link=document.createElement('a'),url=URL.createObjectURL(blob);
+      link.href=url;link.download='Case-Report-'+start+'-to-'+end+'.xlsx';
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+    }catch(err){if(version===epoch&&currentUser)error(err);}
+    finally{if(version===epoch){button.disabled=false;button.textContent='Download Excel';}}
+  };
   function clear() {
     epoch++;listSequence++;reportSequence++;detailSequence++;clearInterval(timer);timer=null;
     editSequence++;editing=null;editUsers=[];editSelected={to:[],cc:[]};editPictures=[];removedPictures=new Set();savingEdit=false;
@@ -297,6 +318,7 @@
     Object.keys(offsets).forEach(key=>offsets[key]=0);
     ['history','inbox','report-summary','ranking','report-table','detail-content','detail-subject','to-chips','cc-chips','draft-pictures'].forEach(name=>el(name).replaceChildren());
     el('compose-form').reset();el('report-filter').reset();el('compose-error').textContent='';el('detail-error').textContent='';
+    el('report-excel').disabled=false;el('report-excel').textContent='Download Excel';
     el('to').replaceChildren();el('cc').replaceChildren();el('unread').hidden=true;el('unread').textContent='';el('send').disabled=false;el('send').textContent='Send case →';
     el('compose-dialog').close();el('detail-dialog').close();
   }

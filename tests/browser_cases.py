@@ -4,6 +4,9 @@ import json
 import logging
 import os
 from pathlib import Path
+from io import BytesIO
+from datetime import timedelta
+from openpyxl import load_workbook
 import sys
 from threading import Thread
 from unittest.mock import patch
@@ -13,7 +16,7 @@ sys.path.insert(0,str(ROOT))
 from playwright.sync_api import sync_playwright,expect
 from werkzeug.serving import make_server
 from pytest import MonkeyPatch
-from api import index,portal
+from api import index,portal,cases
 from test_portal import FakeStore
 from test_cases import case_db,picture
 
@@ -102,6 +105,22 @@ def main():
                 expect(owner.locator('#case-ranking')).to_contain_text('Member')
                 expect(owner.locator('#case-report-table')).to_contain_text('EXAMPLE-001')
                 assert owner.locator('#case-report-table th').all_text_contents()==['Date','User','Employee NTID','Employee Name','Case Type']
+                # Export reads the current date inputs even before View report is clicked.
+                previous=(cases.today()-timedelta(days=1)).isoformat()
+                owner.locator('#case-report-start').fill(previous)
+                owner.locator('#case-report-end').fill(previous)
+                with owner.expect_download() as empty_download:
+                    owner.get_by_role('button',name='Download Excel',exact=True).click()
+                assert load_workbook(BytesIO(Path(empty_download.value.path()).read_bytes()))['Violation details'].max_row==3
+                day=cases.today().isoformat()
+                owner.locator('#case-report-start').fill(day)
+                owner.locator('#case-report-end').fill(day)
+                with owner.expect_download() as downloaded:
+                    owner.get_by_role('button',name='Download Excel',exact=True).click()
+                assert downloaded.value.suggested_filename==f'Case-Report-{day}-to-{day}.xlsx'
+                workbook=load_workbook(BytesIO(Path(downloaded.value.path()).read_bytes()))
+                assert workbook['Violation details']['C4'].value=='EXAMPLE-001'
+                expect(owner.locator('#case-report-excel')).to_be_enabled()
                 owner.screenshot(path=str(artifacts/'cases-admin-report.png'),full_page=True)
                 cc_context=browser.new_context();cc=cc_context.new_page();login(cc,'OtherAdmin','inbox')
                 expect(cc.locator('#case-inbox')).to_contain_text('Invoice needs a review')

@@ -27,6 +27,10 @@ Admins with case page access can review cases as Approved or Not Approved;
 the Case report grant controls access to `#case-report`.
 The report uses an inclusive **violation date** range, ranks submitters across all
 approval statuses, and lists Date, User, Employee NTID, Employee Name, and Case Type.
+**Download Excel** exports all matching cases for the current From/Through dates,
+including rows beyond the displayed page, with submission rankings on a second
+worksheet. Both dates are inclusive; deleted cases are excluded. Downloads require
+the same administrator role and Case report page access as the on-screen report.
 Reviews retain an audit trail and reject stale concurrent decisions.
 
 Admins can edit case details, pictures, recipients, and the sender. Members can

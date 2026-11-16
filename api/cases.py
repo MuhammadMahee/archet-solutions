@@ -9,6 +9,9 @@ from uuid import UUID
 
 from flask import g, jsonify, request, send_file
 from PIL import Image, ImageOps, UnidentifiedImageError
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from psycopg.types.json import Jsonb
 
 from api.portal import PortalError, body, require_user, text_field, valid_id
@@ -36,6 +39,57 @@ def page_offset():
     if value < 0 or value > 1000000:
         raise PortalError('Invalid page.')
     return value
+
+
+def report_dates():
+    try:
+        start = date.fromisoformat(request.args.get('start', ''))
+        end = date.fromisoformat(request.args.get('end', ''))
+    except ValueError:
+        raise PortalError('Select a start and end date.') from None
+    if start > end:
+        raise PortalError('The end date must be on or after the start date.')
+    return start, end
+
+
+def report_workbook(data):
+    def append(sheet, values):
+        sheet.append([ILLEGAL_CHARACTERS_RE.sub('', value) if isinstance(value, str) else value
+                      for value in values])
+
+    book = Workbook()
+    details = book.active
+    details.title = 'Violation details'
+    rankings = book.create_sheet('Submission rankings')
+    for sheet, headers, widths in (
+        (details, ['Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type'], [15, 28, 24, 32, 40]),
+        (rankings, ['User', 'Username', 'Submitted', 'Approved', 'Pending', 'Not Approved'], [28, 24, 16, 16, 16, 18]),
+    ):
+        sheet.append(['Case Report', data['start'] + ' through ' + data['end']])
+        sheet.append(['Violation dates inclusive; all approval statuses'])
+        sheet.append(headers)
+        sheet.freeze_panes = 'A4'
+        for cell, width in zip(sheet[3], widths):
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor='102439')
+            sheet.column_dimensions[cell.column_letter].width = width
+    for row in data['rows']:
+        append(details, [date.fromisoformat(row['date']), row['user'], row['employee_ntid'],
+                         row['employee_name'], row['case_type']])
+        details.cell(details.max_row, 1).number_format = 'mmm d, yyyy'
+    for row in data['ranking']:
+        append(rankings, [row[key] for key in ('user_name', 'username', 'submitted', 'approved', 'pending', 'not_approved')])
+    for sheet in book:
+        sheet.auto_filter.ref = f'A3:{sheet.cell(sheet.max_row, sheet.max_column).coordinate}'
+        for row in sheet:
+            for cell in row:
+                if isinstance(cell.value, str):
+                    # Preserve user-provided text as text, including leading '=' and NTID zeros.
+                    cell.data_type = 's'
+    output = BytesIO()
+    book.save(output)
+    output.seek(0)
+    return output
 
 
 def validate_images(items):
@@ -151,6 +205,27 @@ def visible_case(conn, case_id, lock=False):
     return row
 
 
+def report_data(start, end, offset=0, *, export=False):
+    with connect() as conn, conn.transaction():
+        conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        ranking = conn.execute('''select coalesce(c.sender_id,c.submitted_by) as user_id,u.username,
+            coalesce(nullif(u.display_name,''),u.username) as user_name,count(*) as submitted,
+            count(*) filter(where c.status='approved') as approved,
+            count(*) filter(where c.status='not_approved') as not_approved,
+            count(*) filter(where c.status='pending') as pending
+            from public.violation_cases c join public.portal_users u on u.id=coalesce(c.sender_id,c.submitted_by)
+            where c.deleted_at is null and c.violation_date between %s and %s group by coalesce(c.sender_id,c.submitted_by),u.username,u.display_name
+            order by submitted desc,user_name,user_id''', (start,end)).fetchall()
+        rows = conn.execute('''select c.id,c.violation_date as date,c.sender_name as "user",
+            c.employee_ntid,c.employee_name,c.case_type from public.violation_cases c
+            where c.deleted_at is null and c.violation_date between %s and %s
+            order by c.violation_date desc,c.submitted_at desc,c.id desc limit %s offset %s''',
+            (start,end,None if export else PAGE_SIZE+1,0 if export else offset)).fetchall()
+    return dict(rows=[serial(r) for r in (rows if export else rows[:PAGE_SIZE])],
+                ranking=[serial(r) for r in ranking], total=sum(r['submitted'] for r in ranking),
+                has_more=not export and len(rows)>PAGE_SIZE, start=start.isoformat(), end=end.isoformat())
+
+
 def register_cases(app):
     @app.get('/api/internal/cases/recipients')
     @require_user()
@@ -239,32 +314,15 @@ def register_cases(app):
     @app.get('/api/internal/cases/report')
     @require_user(admin=True)
     def case_report():
-        try:
-            start = date.fromisoformat(request.args.get('start', ''))
-            end = date.fromisoformat(request.args.get('end', ''))
-        except ValueError:
-            raise PortalError('Select a start and end date.') from None
-        if start > end:
-            raise PortalError('The end date must be on or after the start date.')
-        offset = page_offset()
-        with connect() as conn, conn.transaction():
-            conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-            ranking = conn.execute('''select coalesce(c.sender_id,c.submitted_by) as user_id,u.username,
-                coalesce(nullif(u.display_name,''),u.username) as user_name,count(*) as submitted,
-                count(*) filter(where c.status='approved') as approved,
-                count(*) filter(where c.status='not_approved') as not_approved,
-                count(*) filter(where c.status='pending') as pending
-                from public.violation_cases c join public.portal_users u on u.id=coalesce(c.sender_id,c.submitted_by)
-                where c.deleted_at is null and c.violation_date between %s and %s group by coalesce(c.sender_id,c.submitted_by),u.username,u.display_name
-                order by submitted desc,user_name,user_id''', (start,end)).fetchall()
-            rows = conn.execute('''select c.id,c.violation_date as date,c.sender_name as "user",
-                c.employee_ntid,c.employee_name,c.case_type from public.violation_cases c
-                where c.deleted_at is null and c.violation_date between %s and %s
-                order by c.violation_date desc,c.submitted_at desc,c.id desc limit %s offset %s''',
-                (start,end,PAGE_SIZE+1,offset)).fetchall()
-        return jsonify(rows=[serial(r) for r in rows[:PAGE_SIZE]], ranking=[serial(r) for r in ranking],
-                       total=sum(r['submitted'] for r in ranking), has_more=len(rows)>PAGE_SIZE,
-                       start=start.isoformat(), end=end.isoformat())
+        return jsonify(report_data(*report_dates(), offset=page_offset()))
+
+    @app.get('/api/internal/cases/report/export')
+    @require_user(admin=True)
+    def case_report_export():
+        start, end = report_dates()
+        return send_file(report_workbook(report_data(start, end, export=True)), as_attachment=True,
+                         download_name=f'Case-Report-{start}-to-{end}.xlsx',
+                         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
     @app.get('/api/internal/cases/<case_id>')
     @require_user()
