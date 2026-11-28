@@ -90,7 +90,7 @@ def test_member_cannot_read_or_edit_someone_else(client, store, attendance_db):
 
 
 def test_four_statuses_report_counts_and_private_scope(client, store, attendance_db):
-    login(client,'Member')
+    login(client,'OtherAdmin')
     # Use the first four dates of a completed month to keep monthly assertions stable.
     month = '2026-01'
     for n, status in enumerate(attendance.STATUSES, 1):
@@ -99,7 +99,8 @@ def test_four_statuses_report_counts_and_private_scope(client, store, attendance
     admin = index.app.test_client(); login(admin,'OtherAdmin')
     draft = record(store.owner); draft.update(date=month+'-01')
     assert write(admin,'attendance',draft).status_code == 200
-    report = client.get('/api/internal/attendance/report?month='+month).json
+    member = index.app.test_client(); login(member,'Member')
+    report = member.get('/api/internal/attendance/report?month='+month).json
     assert len(report['rows']) == 4 and report['present_days'] == 1.5
     assert report['counts'] == dict.fromkeys(attendance.STATUSES,1)
     assert {row['user_id'] for row in report['rows']} == {store.member['id']}
@@ -109,7 +110,7 @@ def test_four_statuses_report_counts_and_private_scope(client, store, attendance
 
 
 def test_admin_edit_audit_and_stale_revision(client, store, attendance_db):
-    login(client,'Member'); draft = record(store.member)
+    login(client,'Mahee'); draft = record(store.member)
     assert write(client,'attendance',draft).json['revision'] == 1
     admin = index.app.test_client(); login(admin,'OtherAdmin')
     draft.update(status='half_day',revision=1)
@@ -131,7 +132,7 @@ def test_admin_edit_audit_and_stale_revision(client, store, attendance_db):
 
 @pytest.mark.parametrize('field,value', [('status','holiday'),('status',{}),('revision',True),('revision',-1),('revision',None),('user_id',{}),('user_id','invalid')])
 def test_invalid_entries_rejected(client, store, attendance_db, field, value):
-    login(client,'Member'); draft = record(store.member); draft[field] = value
+    login(client,'OtherAdmin'); draft = record(store.member); draft[field] = value
     assert write(client,'attendance',draft).status_code == 400
 
 
@@ -144,7 +145,30 @@ def test_missing_and_inactive_accounts(client, store, attendance_db):
 
 
 def test_history_failure_rolls_back_record(client, store, attendance_db):
-    login(client,'Member')
+    login(client,'OtherAdmin')
     attendance_db.execute('alter table public.attendance_history add constraint reject_test check(false)')
     assert write(client,'attendance',record(store.member)).status_code == 503
     assert attendance_db.execute('select count(*) as n from public.attendance_records').fetchone()['n'] == 0
+
+
+def test_member_cannot_create_or_edit_own_attendance(client, store, attendance_db):
+    admin = index.app.test_client(); login(admin,'OtherAdmin')
+    draft = record(store.member)
+    assert write(admin,'attendance',draft).status_code == 200
+    login(client,'Member')
+    draft.update(status='absent',revision=1)
+    assert write(client,'attendance',draft).status_code == 403
+    draft.update(date=(attendance.today()-timedelta(days=1)).isoformat(),revision=0)
+    assert write(client,'attendance',draft).status_code == 403
+    saved = attendance_db.execute('select status,revision from public.attendance_records').fetchall()
+    assert saved == [{'status':'present','revision':1}]
+    assert attendance_db.execute('select count(*) as n from public.attendance_history').fetchone()['n'] == 1
+    assert client.get('/api/internal/attendance/report').status_code == 200
+
+
+def test_member_service_write_rejected_before_database_access(store, monkeypatch):
+    def no_connection():
+        raise AssertionError('Member write reached the database')
+    monkeypatch.setattr(attendance,'connect',no_connection)
+    with pytest.raises(PortalError,match='Only administrators'):
+        attendance.save_attendance(store.member,record(store.member))

@@ -1,4 +1,4 @@
-"""Team attendance: members manage themselves; admins manage every account."""
+"""Team attendance: members view their records; only admins can make changes."""
 from calendar import monthrange
 from datetime import date
 import re
@@ -65,6 +65,8 @@ def read_report(user, month, requested=None):
 
 
 def save_attendance(user, payload):
+    if user['role'] != 'admin':
+        raise PortalError('Only administrators can fill or edit attendance.', 403)
     uid = target_user(user, payload.get('user_id'))
     day = attendance_date(payload.get('date'))
     status, revision = payload.get('status'), payload.get('revision')
@@ -123,6 +125,6 @@ def register_attendance(app):
         return jsonify(read_report(g.portal_user, request.args.get('month', today().strftime('%Y-%m')), request.args.get('user_id')))
 
     @app.post('/api/internal/attendance')
-    @require_user()
+    @require_user(admin=True)
     def attendance_save():
         return jsonify(save_attendance(g.portal_user, body()))

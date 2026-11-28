@@ -2,11 +2,12 @@
 (() => {
   'use strict';
   const labels = {present:'Present', absent:'Absent', weekly_off:'Weekly Off', half_day:'Half Day'};
-  let epoch = 0, entryRequest = 0, reportRequest = 0, revision = null, saving = false, initialized = false;
+  let epoch = 0, entryRequest = 0, reportRequest = 0, revision = null, saving = false, initialized = false, canEdit = false;
   const active = token => token === epoch && currentUser && !currentUser.rest_mode;
   function message(id, text, error = false) { $(id).textContent = text; $(id).classList.toggle('error', error); }
   function clear() {
-    epoch++; entryRequest++; reportRequest++; initialized = false; revision = null; saving = false;
+    epoch++; entryRequest++; reportRequest++; initialized = false; revision = null; saving = false; canEdit = false;
+    $('attendance-form').closest('.attendance-entry').hidden = true;
     $('attendance-form').reset(); $('attendance-report-filters').reset();
     ['attendance-person','attendance-report-person','attendance-summary','attendance-rows'].forEach(id => $(id).replaceChildren());
     ['attendance-message','attendance-report-message','attendance-total','attendance-entry-state'].forEach(id => message(id,''));
@@ -14,7 +15,7 @@
     $('attendance-reload').disabled = false; $('attendance-empty').hidden = true;
   }
   async function loadEntry() {
-    if (saving) return;
+    if (saving || !canEdit) return;
     const token = epoch, sequence = ++entryRequest;
     revision = null; $('attendance-save').disabled = true;
     document.querySelectorAll('[name="attendance-status"]').forEach(input => { input.checked = false; input.disabled = true; });
@@ -44,7 +45,7 @@
       if (!active(token) || sequence !== reportRequest) return;
       $('attendance-summary').innerHTML = Object.entries(labels).map(([key,label]) => '<div><span>' + label + '</span><strong>' + data.counts[key] + '</strong></div>').join('');
       $('attendance-total').textContent = data.rows.length + ' saved entries · ' + data.present_days + ' present days (Present = 1; Half Day = 0.5). Dates use Central time.';
-      $('attendance-rows').innerHTML = data.rows.map(row => '<tr><td>' + escapeHTML(row.attendance_date) + '</td><td><strong>' + escapeHTML(row.display_name) + '</strong><small>@' + escapeHTML(row.username) + '</small></td><td><span class="attendance-badge ' + row.status + '">' + labels[row.status] + '</span></td><td>' + escapeHTML(row.updated_by_name) + '</td><td><button type="button" class="subtle" data-attendance-user="' + escapeHTML(row.user_id) + '" data-attendance-date="' + escapeHTML(row.attendance_date) + '" aria-label="Edit attendance for ' + escapeHTML(row.display_name) + ' on ' + escapeHTML(row.attendance_date) + '">Edit</button></td></tr>').join('');
+      $('attendance-rows').innerHTML = data.rows.map(row => '<tr><td>' + escapeHTML(row.attendance_date) + '</td><td><strong>' + escapeHTML(row.display_name) + '</strong><small>@' + escapeHTML(row.username) + '</small></td><td><span class="attendance-badge ' + row.status + '">' + labels[row.status] + '</span></td><td>' + escapeHTML(row.updated_by_name) + '</td>' + (canEdit ? '<td><button type="button" class="subtle" data-attendance-user="' + escapeHTML(row.user_id) + '" data-attendance-date="' + escapeHTML(row.attendance_date) + '" aria-label="Edit attendance for ' + escapeHTML(row.display_name) + ' on ' + escapeHTML(row.attendance_date) + '">Edit</button></td>' : '') + '</tr>').join('');
       $('attendance-empty').hidden = data.rows.length > 0; message('attendance-report-message','');
     } catch (error) {
       if (active(token) && sequence === reportRequest) message('attendance-report-message',error.message,true);
@@ -53,10 +54,14 @@
   async function load() {
     if (saving) return;
     if (initialized) { await Promise.all([loadEntry(),loadReport()]); return; }
+    $('attendance-form').closest('.attendance-entry').hidden = true;
     const token = ++epoch;
     const data = await api('attendance/team');
     if (!active(token)) return;
-    $('attendance-access').textContent = data.can_manage_all ? 'Manage attendance for anyone on your team and review the monthly report.' : 'Mark your own attendance and review your monthly report. Admins can make corrections for you.';
+    canEdit = data.can_manage_all === true;
+    $('attendance-form').closest('.attendance-entry').hidden = !canEdit;
+    document.querySelector('#page-attendance thead th:last-child').hidden = !canEdit;
+    $('attendance-access').textContent = canEdit ? 'Manage attendance for anyone on your team and review the monthly report.' : 'View your attendance and monthly report. Only admins can fill or edit attendance.';
     const options = data.people.map(person => '<option value="' + escapeHTML(person.id) + '">' + escapeHTML(person.display_name) + ' (@' + escapeHTML(person.username) + ')' + (person.active ? '' : ' — Inactive') + '</option>').join('');
     $('attendance-person').innerHTML = options; $('attendance-person').value = currentUser.id;
     $('attendance-person').disabled = !data.can_manage_all;
@@ -64,7 +69,7 @@
     $('attendance-report-person-label').hidden = !data.can_manage_all;
     $('attendance-date').max = data.today; $('attendance-date').value = data.today;
     $('attendance-month').value = data.today.slice(0,7);
-    $('attendance-fields').disabled = false; initialized = true;
+    $('attendance-fields').disabled = !canEdit; initialized = true;
     await Promise.all([loadEntry(),loadReport()]);
   }
   $('attendance-person').onchange = loadEntry;
@@ -75,7 +80,7 @@
   $('attendance-report-person').onchange = () => { if (initialized) loadReport(); };
   $('attendance-rows').onclick = event => {
     const button = event.target.closest('[data-attendance-user]');
-    if (!button || saving) return;
+    if (!button || saving || !canEdit) return;
     $('attendance-person').value = button.dataset.attendanceUser;
     $('attendance-date').value = button.dataset.attendanceDate;
     loadEntry(); $('attendance-form').scrollIntoView({block:'center'}); $('attendance-date').focus();
@@ -83,7 +88,7 @@
   $('attendance-form').onsubmit = async event => {
     event.preventDefault();
     const selected = document.querySelector('[name="attendance-status"]:checked');
-    if (!selected || revision === null || saving) return;
+    if (!selected || revision === null || saving || !canEdit) return;
     const token = epoch;
     const payload = {user_id:$('attendance-person').value, date:$('attendance-date').value, status:selected.value, revision};
     saving = true; $('attendance-fields').disabled = true; $('attendance-reload').disabled = true;
