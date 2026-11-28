@@ -1,0 +1,106 @@
+/* Attendance uses the portal session; all permissions are also enforced by the API. */
+(() => {
+  'use strict';
+  const labels = {present:'Present', absent:'Absent', weekly_off:'Weekly Off', half_day:'Half Day'};
+  let epoch = 0, entryRequest = 0, reportRequest = 0, revision = null, saving = false, initialized = false;
+  const active = token => token === epoch && currentUser && !currentUser.rest_mode;
+  function message(id, text, error = false) { $(id).textContent = text; $(id).classList.toggle('error', error); }
+  function clear() {
+    epoch++; entryRequest++; reportRequest++; initialized = false; revision = null; saving = false;
+    $('attendance-form').reset(); $('attendance-report-filters').reset();
+    ['attendance-person','attendance-report-person','attendance-summary','attendance-rows'].forEach(id => $(id).replaceChildren());
+    ['attendance-message','attendance-report-message','attendance-total','attendance-entry-state'].forEach(id => message(id,''));
+    $('attendance-fields').disabled = true; $('attendance-save').disabled = true;
+    $('attendance-reload').disabled = false; $('attendance-empty').hidden = true;
+  }
+  async function loadEntry() {
+    if (saving) return;
+    const token = epoch, sequence = ++entryRequest;
+    revision = null; $('attendance-save').disabled = true;
+    document.querySelectorAll('[name="attendance-status"]').forEach(input => { input.checked = false; input.disabled = true; });
+    message('attendance-message',''); message('attendance-entry-state','Loading attendance…');
+    try {
+      const query = new URLSearchParams({user_id:$('attendance-person').value, date:$('attendance-date').value});
+      const data = await api('attendance/entry?' + query);
+      if (!active(token) || sequence !== entryRequest) return;
+      revision = data.entry?.revision || 0;
+      document.querySelectorAll('[name="attendance-status"]').forEach(input => { input.disabled = false; input.checked = input.value === data.entry?.status; });
+      message('attendance-entry-state', data.entry ? 'Saved: ' + labels[data.entry.status] : 'Not marked yet. Choose a status to save.');
+      $('attendance-save').disabled = false;
+    } catch (error) {
+      if (!active(token) || sequence !== entryRequest) return;
+      message('attendance-entry-state','Entry unavailable.'); message('attendance-message',error.message,true);
+    }
+  }
+  async function loadReport() {
+    const token = epoch, sequence = ++reportRequest;
+    message('attendance-report-message','Loading report…');
+    $('attendance-rows').replaceChildren(); $('attendance-summary').replaceChildren();
+    $('attendance-total').textContent = ''; $('attendance-empty').hidden = true;
+    try {
+      const query = new URLSearchParams({month:$('attendance-month').value});
+      if ($('attendance-report-person').value) query.set('user_id',$('attendance-report-person').value);
+      const data = await api('attendance/report?' + query);
+      if (!active(token) || sequence !== reportRequest) return;
+      $('attendance-summary').innerHTML = Object.entries(labels).map(([key,label]) => '<div><span>' + label + '</span><strong>' + data.counts[key] + '</strong></div>').join('');
+      $('attendance-total').textContent = data.rows.length + ' saved entries · ' + data.present_days + ' present days (Present = 1; Half Day = 0.5). Dates use Central time.';
+      $('attendance-rows').innerHTML = data.rows.map(row => '<tr><td>' + escapeHTML(row.attendance_date) + '</td><td><strong>' + escapeHTML(row.display_name) + '</strong><small>@' + escapeHTML(row.username) + '</small></td><td><span class="attendance-badge ' + row.status + '">' + labels[row.status] + '</span></td><td>' + escapeHTML(row.updated_by_name) + '</td><td><button type="button" class="subtle" data-attendance-user="' + escapeHTML(row.user_id) + '" data-attendance-date="' + escapeHTML(row.attendance_date) + '" aria-label="Edit attendance for ' + escapeHTML(row.display_name) + ' on ' + escapeHTML(row.attendance_date) + '">Edit</button></td></tr>').join('');
+      $('attendance-empty').hidden = data.rows.length > 0; message('attendance-report-message','');
+    } catch (error) {
+      if (active(token) && sequence === reportRequest) message('attendance-report-message',error.message,true);
+    }
+  }
+  async function load() {
+    if (saving) return;
+    if (initialized) { await Promise.all([loadEntry(),loadReport()]); return; }
+    const token = ++epoch;
+    const data = await api('attendance/team');
+    if (!active(token)) return;
+    $('attendance-access').textContent = data.can_manage_all ? 'Manage attendance for anyone on your team and review the monthly report.' : 'Mark your own attendance and review your monthly report. Admins can make corrections for you.';
+    const options = data.people.map(person => '<option value="' + escapeHTML(person.id) + '">' + escapeHTML(person.display_name) + ' (@' + escapeHTML(person.username) + ')' + (person.active ? '' : ' — Inactive') + '</option>').join('');
+    $('attendance-person').innerHTML = options; $('attendance-person').value = currentUser.id;
+    $('attendance-person').disabled = !data.can_manage_all;
+    $('attendance-report-person').innerHTML = '<option value="">Everyone</option>' + options;
+    $('attendance-report-person-label').hidden = !data.can_manage_all;
+    $('attendance-date').max = data.today; $('attendance-date').value = data.today;
+    $('attendance-month').value = data.today.slice(0,7);
+    $('attendance-fields').disabled = false; initialized = true;
+    await Promise.all([loadEntry(),loadReport()]);
+  }
+  $('attendance-person').onchange = loadEntry;
+  $('attendance-date').onchange = loadEntry;
+  $('attendance-reload').onclick = () => initialized ? loadEntry() : load().catch(error => message('attendance-message',error.message,true));
+  $('attendance-report-filters').onsubmit = event => { event.preventDefault(); if (initialized) loadReport(); };
+  $('attendance-month').onchange = () => { if (initialized) loadReport(); };
+  $('attendance-report-person').onchange = () => { if (initialized) loadReport(); };
+  $('attendance-rows').onclick = event => {
+    const button = event.target.closest('[data-attendance-user]');
+    if (!button || saving) return;
+    $('attendance-person').value = button.dataset.attendanceUser;
+    $('attendance-date').value = button.dataset.attendanceDate;
+    loadEntry(); $('attendance-form').scrollIntoView({block:'center'}); $('attendance-date').focus();
+  };
+  $('attendance-form').onsubmit = async event => {
+    event.preventDefault();
+    const selected = document.querySelector('[name="attendance-status"]:checked');
+    if (!selected || revision === null || saving) return;
+    const token = epoch;
+    const payload = {user_id:$('attendance-person').value, date:$('attendance-date').value, status:selected.value, revision};
+    saving = true; $('attendance-fields').disabled = true; $('attendance-reload').disabled = true;
+    message('attendance-message','Saving…');
+    try {
+      const result = await api('attendance','POST',payload);
+      if (!active(token)) return;
+      revision = result.revision;
+      message('attendance-entry-state','Saved: ' + labels[payload.status]);
+      message('attendance-message','Attendance saved.');
+      $('attendance-month').value = payload.date.slice(0,7);
+      await loadReport();
+    } catch (error) {
+      if (active(token)) message('attendance-message',error.message,true);
+    } finally {
+      if (active(token)) { saving = false; $('attendance-fields').disabled = false; $('attendance-reload').disabled = false; }
+    }
+  };
+  window.attendanceDashboard = {load,clear};
+})();

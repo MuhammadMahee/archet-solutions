@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="/assets/workforce-screen.css">
 <link rel="stylesheet" href="/assets/cases.css">
 <link rel="stylesheet" href="/assets/touch.css">
+<link rel="stylesheet" href="/assets/attendance.css">
 </head>
 <body>
 <div id="boot" class="boot" role="status">Opening your workspace…</div>
@@ -76,6 +77,7 @@
       <button data-page="compliance"><span class="nav-icon">?</span>Compliance</button>
       <button data-page="quota"><span class="nav-icon">◈</span>Quota Update</button>
       <button data-page="callingtree"><span class="nav-icon">▦</span>Calling Tree</button>
+      <button data-page="attendance"><span class="nav-icon" aria-hidden="true">✓</span>Attendance</button>
       <button data-page="workforce"><span class="nav-icon">◉</span>AI Workforce</button>
       <button data-page="invoices" id="invoices-nav" hidden><span class="nav-icon">▧</span>Invoices</button>
       <button data-page="overview" class="active"><span class="nav-icon">◫</span>Overview</button>
@@ -90,6 +92,33 @@
   <main class="main">
     <header class="topbar"><div class="topbar-start"><button id="sidebar-toggle" class="sidebar-toggle" aria-controls="workspace-sidebar" aria-expanded="true" aria-label="Hide sidebar">☰</button><span class="topbar-context">Workspace <span class="topbar-divider">/</span> <span id="workspace-page-label">Sales Update</span></span></div><div class="topbar-end"><time id="workspace-date"></time><span><i class="live-dot"></i>Team workspace</span></div></header>
     <div id="notice" class="notice" role="status" hidden></div>
+    <section id="page-attendance" hidden>
+      <div class="page-head"><div class="eyebrow">TEAM ATTENDANCE</div><h1>Attendance</h1><p class="muted" id="attendance-access">Record your day and review your attendance.</p></div>
+      <div class="panel attendance-entry">
+        <div class="row between"><h2>Mark attendance</h2><button class="subtle" id="attendance-reload" type="button">Reload entry</button></div>
+        <form id="attendance-form">
+          <fieldset id="attendance-fields" disabled>
+            <div class="attendance-inputs"><label>Team member<select id="attendance-person" required></select></label><label>Date<input id="attendance-date" type="date" required></label></div>
+            <fieldset class="attendance-statuses"><legend>Attendance status</legend>
+              <label><input type="radio" name="attendance-status" value="present" required><span>Present</span></label>
+              <label><input type="radio" name="attendance-status" value="absent"><span>Absent</span></label>
+              <label><input type="radio" name="attendance-status" value="weekly_off"><span>Weekly Off</span></label>
+              <label><input type="radio" name="attendance-status" value="half_day"><span>Half Day</span></label>
+            </fieldset>
+            <div class="row between"><p id="attendance-entry-state" class="muted" role="status">Loading attendance…</p><button id="attendance-save" class="primary" type="submit" disabled>Save attendance</button></div>
+          </fieldset>
+          <p id="attendance-message" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+      <div class="attendance-report">
+        <div class="row between"><div><h2>Attendance report</h2><p class="muted">Saved attendance for the selected month. Unfilled dates remain unmarked.</p></div></div>
+        <form id="attendance-report-filters" class="attendance-inputs"><label>Month<input id="attendance-month" type="month" required></label><label id="attendance-report-person-label" hidden>Team member<select id="attendance-report-person"><option value="">Everyone</option></select></label><button class="subtle" type="submit">Refresh report</button></form>
+        <p id="attendance-report-message" role="status"></p>
+        <div id="attendance-summary" class="attendance-summary" aria-label="Attendance totals"></div>
+        <p id="attendance-total" class="muted"></p>
+        <div class="panel"><div class="table-wrap" tabindex="0" role="region" aria-label="Attendance report"><table><thead><tr><th scope="col">Date</th><th scope="col">Team member</th><th scope="col">Status</th><th scope="col">Last updated by</th><th scope="col">Action</th></tr></thead><tbody id="attendance-rows"></tbody></table></div><p id="attendance-empty" class="empty" hidden>No attendance saved for this selection.</p></div>
+      </div>
+    </section>
     <section id="page-workforce" hidden>
       <nav class="wf-rail" aria-label="Workforce tools">
         <a class="wf-home" href="/internal" aria-label="Back to portal" title="Back to portal"><img src="/archet-logo.png" alt="Archet" width="1200" height="800"></a>
@@ -168,7 +197,7 @@
       </div>
       <div class="sales-filters">
         <label>Dealer<select id="sales-dealer"><option value="">All Dealers</option></select></label>
-        <label>Market<select id="sales-market"><option value="">All Markets</option></select></label>
+        <label>Market<select id="sales-market" multiple><option value="" selected>All Markets</option></select></label>
         <label>Store<select id="sales-store"><option value="">All Stores</option></select></label>
         <label>Date<select id="sales-period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="month">Month to date</option><option value="custom">Custom range</option></select></label>
         <div class="sales-actions"><button type="button" id="sales-copy">▣ &nbsp;Copy Snapshot</button><button type="button" id="sales-excel" class="sales-excel">↓ &nbsp;Download Excel</button></div>
@@ -315,7 +344,7 @@
   <form id="user-form">
     <div id="new-user-fields"><div class="field"><label for="user-display-name">Full name</label><input id="user-display-name" maxlength="100" autocomplete="off"></div><div class="field"><label for="user-username">Username</label><input id="user-username" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="off"></div><p class="hint">3–32 letters, numbers or underscores. Usernames are not case-sensitive.</p></div>
     <div class="field"><label for="user-role">Role</label><select id="user-role"><option value="member">Member - assigned pages</option><option value="admin">Admin - assigned pages and account management</option></select></div>
-    <fieldset id="user-page-access"><legend>Page access</legend><p class="hint">Choose the pages this person can open. Calling Tree and Settings are available to everyone. Drop cases and Inbox can be assigned separately. Case report requires the Admin role. Quote inquiries, Overview, and Invoices are available only to Mahee.</p><div id="user-page-options"></div></fieldset>
+    <fieldset id="user-page-access"><legend>Page access</legend><p class="hint">Choose the pages this person can open. Calling Tree, Attendance, and Settings are available to everyone. Drop cases and Inbox can be assigned separately. Case report requires the Admin role. Quote inquiries, Overview, and Invoices are available only to Mahee.</p><div id="user-page-options"></div></fieldset>
     <div class="field" id="user-active-field" hidden><label for="user-active">Account access</label><select id="user-active"><option value="true">Active</option><option value="false">Disabled</option></select></div>
     <div class="field"><label id="user-password-label" for="user-password">Initial password</label><input id="user-password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></div>
     <p id="user-hint" class="hint">Share the username and password privately with your team member.</p>
@@ -347,6 +376,7 @@ function signedOut(message = '') {
   window.invoiceDashboard?.clear();
   window.workforceDashboard?.clear();
   window.casesDashboard?.clear();
+  window.attendanceDashboard?.clear();
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   currentUser = null; accountPageOptions={}; assignablePages=[]; quotes = []; users = []; editingUser = null; editingQuote = null; offset = 0;
   ['recent-quotes','quote-list','user-list','quote-details','quote-message'].forEach(id => $(id).replaceChildren());
@@ -389,7 +419,7 @@ function canOpen(name) {
   if (['overview','quotes'].includes(name) && !(currentUser.is_owner && currentUser.username.toLowerCase()==='mahee')) return false;
   if (name === 'users' && currentUser.role !== 'admin') return false;
   if (name === 'case-report' && currentUser.role !== 'admin') return false;
-  if (name === 'callingtree') return true;
+  if (['callingtree','attendance'].includes(name)) return true;
   if (name === 'invoices') return window.invoiceDashboard.allowed();
   return (currentUser.page_access || ['sales','spreadsheet','compliance','quota','callingtree','workforce','overview','quotes','users','cases','inbox','case-report','settings']).includes(name);
 }
@@ -427,7 +457,7 @@ async function showPage(name) {
   document.body.classList.toggle('workforce-mode', name === 'workforce');
   document.querySelectorAll('[data-page]').forEach(el => { const active = el.dataset.page === name; el.classList.toggle('active', active); if (active) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current'); });
   notice('');
-  try { if (['cases','inbox','case-report'].includes(name)) await window.casesDashboard.load(name); else if (name === 'workforce') await window.workforceDashboard.load(); else if (name === 'invoices') await window.invoiceDashboard.load(); else if (name === 'sales') await window.salesDashboard.load(); else if (name === 'callingtree') await window.callingTree.load(); else if (name === 'quota') await window.quotaDashboard.load(); else if (name === 'overview') await loadOverview(); else if (name === 'quotes') await loadQuotes(); else if (name === 'users') await loadUsers(); }
+  try { if (name === 'attendance') await window.attendanceDashboard.load(); else if (['cases','inbox','case-report'].includes(name)) await window.casesDashboard.load(name); else if (name === 'workforce') await window.workforceDashboard.load(); else if (name === 'invoices') await window.invoiceDashboard.load(); else if (name === 'sales') await window.salesDashboard.load(); else if (name === 'callingtree') await window.callingTree.load(); else if (name === 'quota') await window.quotaDashboard.load(); else if (name === 'overview') await loadOverview(); else if (name === 'quotes') await loadQuotes(); else if (name === 'users') await loadUsers(); }
   catch (error) { notice(error.message, true); }
 }
 function quoteTable(rows) {
@@ -545,6 +575,7 @@ $('password-form').onsubmit = event => { event.preventDefault(); submit(event.ta
 <script src="/assets/sales.js"></script>
 <script src="/assets/calling-tree.js"></script>
 <script src="/assets/cases.js"></script>
+<script src="/assets/attendance.js"></script>
 <script src="/assets/quota.js"></script>
 <script src="/assets/workspace.js"></script>
 <script src="/assets/rest.js"></script>

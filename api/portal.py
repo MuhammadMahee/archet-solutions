@@ -30,10 +30,10 @@ def can_access_quotes(user):
 
 def allowed_pages(user):
     if user.get('is_owner'):
-        return list(PAGE_OPTIONS)+(['overview','quotes'] if can_access_quotes(user) else [])+['invoices','settings']
+        return list(PAGE_OPTIONS)+(['overview','quotes'] if can_access_quotes(user) else [])+['invoices','attendance','settings']
     selected=user.get('page_access')
     pages=[key for key in PAGE_OPTIONS if selected is None or key in selected or key=='callingtree']
-    return [key for key in pages if key not in ('users','case-report') or user['role']=='admin']+['settings']
+    return [key for key in pages if key not in ('users','case-report') or user['role']=='admin']+['attendance','settings']
 
 
 def page_access_field(payload, role):
