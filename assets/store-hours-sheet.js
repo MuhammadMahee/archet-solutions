@@ -459,7 +459,7 @@
     const readOnly=!!user?.read_only;
     $('sheet-value').readOnly=readOnly;
     $('sheet-value').placeholder=readOnly?'Select a cell to view its value':'Select a cell to edit its value';
-    for(const id of ['sheet-save','sheet-add-row','sheet-add-column'])$(id).hidden=readOnly;
+    for(const id of ['sheet-save','sheet-add-row','sheet-add-column','sh-history'])$(id).hidden=readOnly;
     root.querySelector('.sheet-autosave').hidden=readOnly;
     root.querySelectorAll('.sheet-format-bar button,.sheet-format-bar select,.sheet-format-bar input').forEach(el=>{
       if(!['sheet-zoom','sheet-filter-toggle'].includes(el.id))el.disabled=readOnly;

@@ -50,6 +50,7 @@ def main():
                     assert 'Connect' not in page.locator('#sh-table').inner_text()
                     expect(page.locator('#sheet-dealer')).to_have_value('SRH')
                     expect(page.locator('#sheet-save')).to_be_hidden()
+                    expect(page.locator('#sh-history')).to_be_hidden()
                     expect(page.locator('#sheet-add-row')).to_be_hidden()
                     assert page.locator('#sheet-value').evaluate('(el)=>el.readOnly')
                     cell = page.locator('#sh-table tbody td').nth(4)
