@@ -8,6 +8,7 @@ from functools import wraps
 from uuid import UUID, uuid4
 
 from flask import g, jsonify, request
+from api.account_scope import dealer_scope, check_scope, SCOPED_PAGES
 
 try:
     from api.supabase_store import StoreError, auth, db, login_email
@@ -29,6 +30,8 @@ def can_access_quotes(user):
 
 
 def allowed_pages(user):
+    if dealer_scope(user) is not None:
+        return list(SCOPED_PAGES)
     if user.get('is_owner'):
         return list(PAGE_OPTIONS)+(['overview','quotes'] if can_access_quotes(user) else [])+['invoices','attendance','settings']
     selected=user.get('page_access')
@@ -48,6 +51,7 @@ def page_access_field(payload, role):
 
 
 def check_page_access(user):
+    check_scope(user)
     path=request.path.removeprefix('/api/internal/').split('/')[0]
     page={'compliance':'compliance','store-hours':'spreadsheet','sales':'sales','quota':'quota','calling-tree':'callingtree',
           'workforce':'workforce','invoices':'invoices','users':'users','quotes':'quotes','cases':'cases'}.get(path)
@@ -151,7 +155,8 @@ def valid_id(value):
 
 
 def user_view(user):
-    return {**{key: user[key] for key in PUBLIC_USER_FIELDS.split(",") if key!="page_access"}, "page_access":allowed_pages(user)}
+    return {**{key: user[key] for key in PUBLIC_USER_FIELDS.split(",") if key!="page_access"}, "page_access":allowed_pages(user),
+            "dealer_access": dealer_scope(user), "read_only": dealer_scope(user) is not None}
 
 
 def require_user(admin=False, allow_rest=False):

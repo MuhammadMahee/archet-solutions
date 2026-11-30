@@ -1,5 +1,20 @@
 # Archet internal workspace setup
 
+## SRH viewer account
+
+`AbdulMuqtadir` (display name Abdul Muqtadir) has a mandatory server-side
+policy in `api/account_scope.py`: view-only Sales Update, Opening / Closing,
+and Compliance, restricted to SRH. Editable page grants and role changes cannot
+broaden this account's access. Calling Tree, Attendance, account administration,
+other modules, sheet history, source sync, and report mutations are denied.
+Report rows, directories, filter choices, totals, coverage, and Excel exports
+are scoped before returning them. Shared custom-column definitions and presence
+are not exposed. The account can still sign out and change its own password.
+
+Deploy this policy before activating the account. Credentials belong in Supabase
+Auth, never in source files. Verify with `python -m pytest -q tests/test_account_scope.py`
+and `python tests/browser_account_scope.py`.
+
 ## Violation cases and Inbox
 
 Calling Tree is available to every active portal user, including accounts with a

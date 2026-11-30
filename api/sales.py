@@ -16,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 from zoneinfo import ZoneInfo
 from api.store_names import store_name
+from api.account_scope import dealer_scope, scoped_rows
 
 from flask import jsonify, request, send_file
 import psycopg
@@ -384,6 +385,9 @@ def report_data(start, end, filters=None):
             order by source_id,report_date''', (start, end)).fetchall()
         roster=active_roster(conn)
         catalog=source_catalog(conn)
+    raw = scoped_rows(raw, 'source_id', SOURCES)
+    imports = scoped_rows(imports, 'source_id', SOURCES)
+    roster = scoped_rows(roster)
     rows = restrict_to_roster(aggregate(raw),roster,catalog,imports,start,end)
     filters = request.args if filters is None else filters
     dealer = filters.get('dealer', '')
@@ -400,13 +404,14 @@ def report_data(start, end, filters=None):
     if store_id:
         rows = [r for r in rows if r['dealer'] + ':' + r['store_id'] == store_id]
     total = ratios({k: sum((r[k] or 0) for r in rows) for k in METRICS})
-    expected = sum(1 for s in ACTIVE_SOURCES if not dealer or SOURCES[s] == dealer) * ((end - start).days + 1)
+    scope = dealer_scope()
+    expected = sum(1 for s in ACTIVE_SOURCES if (scope is None or SOURCES[s] in scope) and (not dealer or SOURCES[s] == dealer)) * ((end - start).days + 1)
     complete = sum(i['status'] == 'complete' for i in relevant)
     times = [i['loaded_at'] for i in relevant if i['loaded_at']]
     return {'rows': rows, 'metric_fills': metric_fills(rows), 'totals': total, 'markets': markets, 'stores': stores,
-            'dealers': [{'name': d, 'color': c} for d, c in COLORS.items()],
+            'dealers': [{'name': d, 'color': c} for d, c in COLORS.items() if scope is None or d in scope],
             'start': start.isoformat(), 'end': end.isoformat(), 'today': today().isoformat(),
-            'calling_tree': {'active':bool(roster),'filename':roster[0]['filename'] if roster else None,
+            'calling_tree': {'active':bool(roster),'filename':roster[0]['filename'] if roster and scope is None else None,
                              'stores':len(roster),'unmatched':sum(r.get('unmatched',False) for r in rows)},
             'coverage': {'complete': complete, 'expected': expected,
                          'retained': sum(i['retained_count'] for i in relevant),

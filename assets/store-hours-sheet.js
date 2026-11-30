@@ -124,7 +124,7 @@
   function dirty(){
     if(!drafts.size)conflicts.clear();resolveButton.hidden=!conflicts.size;
     $('sheet-save').disabled=saving||loading||!drafts.size;
-    $('sheet-save-state').textContent=loading?'Loading...':saving?'Saving...':saveFailed?'Not saved - retry':drafts.size?'Waiting to autosave...':'All changes saved';
+    $('sheet-save-state').textContent=user?.read_only?'View only ? SRH':loading?'Loading...':saving?'Saving...':saveFailed?'Not saved - retry':drafts.size?'Waiting to autosave...':'All changes saved';
     $('sheet-save-state').classList.toggle('is-error',saveFailed);
   }
   function scheduleAutosave(){
@@ -136,7 +136,7 @@
     $('sheet-period-button').textContent=start===end?start:`${start} to ${end}`;
     const url=new URL(location.href);url.searchParams.set('start',start);url.searchParams.set('end',end);window.history.replaceState(null,'',url);
   }
-  function options(id,values,label){const el=$(id),selected=el.value;el.replaceChildren(new Option(label,''));for(const v of values)el.add(new Option(typeof v==='string'?v:v.name,typeof v==='string'?v:v.id));el.value=selected;}
+  function options(id,values,label){const el=$(id),selected=el.value;if(id==='sheet-dealer'&&user?.dealer_access){el.replaceChildren(...values.map(v=>new Option(v.name,v.id)));el.value=user.dealer_access[0];return;}el.replaceChildren(new Option(label,''));for(const v of values)el.add(new Option(typeof v==='string'?v:v.name,typeof v==='string'?v:v.id));el.value=selected;}
   function applyFilters({preservePage=false,refresh=true}={}){
     const search=$('sheet-search').value.trim().toLowerCase();
     rows=(data?.rows||[]).filter(original=>{const row=current(original);return (!search||columns.some(([k])=>rawText(row[k]).toLowerCase().includes(search)))&&Object.entries(filterRules).every(([k,rule])=>rawText(row[k]).toLowerCase().includes((rule.contains||'').toLowerCase())&&(!rule.values||rule.values.includes(rawText(row[k]))));});
@@ -213,10 +213,10 @@
     $('sheet-font-family').value=fmt.font_family||'Calibri';
     $('sheet-number-format').value=fmt.number_format||data?.column_formats?.[field]||'auto';$('sheet-font-size').value=fmt.font_size||10;$('sheet-align').value=fmt.align||'left';$('sheet-text-color').value=fmt.color||'#202124';$('sheet-fill-color').value=fmt.background||'#ffffff';
   }
-  grid=window.createStoreHoursGrid({root,table,columns,fields,choices:base.compliance?Object.fromEntries(base.checks.map(([key])=>[key,['Yes','No','#N/A']])):{},gutter:true,freezeColumns:base.compliance?0:5,autosave:true,moveOnPaste:true,animateSelection:true,text:(k,v)=>formatted(k,v),key,message,rows:visible,editing:()=>true,busy:()=>loading,user:()=>user?.id||'',today:()=>data?.today||today,
+  grid=window.createStoreHoursGrid({root,table,columns,fields,choices:base.compliance?Object.fromEntries(base.checks.map(([key])=>[key,['Yes','No','#N/A']])):{},gutter:true,freezeColumns:base.compliance?0:5,autosave:true,moveOnPaste:true,animateSelection:true,text:(k,v)=>formatted(k,v),key,message,rows:visible,editing:()=>!!user&&!user.read_only,busy:()=>loading,user:()=>user?.id||'',today:()=>data?.today||today,
     manual:(r,c)=>{const row=visible()[r],field=columns[c][0];return fields.includes(field)||Object.hasOwn(field.startsWith('custom_')?row.custom_cells||{}:row.cell_overrides||{},field);},
     cellFormat:(r,c)=>({...visible()[r]?.cell_formats?.[columns[c][0]]}),onSelection:selectionChanged,
-    apply(changes){const shown=rows.slice(page*100,(page+1)*100);for(const change of changes){const {r,c,value,reset,kind}=change,saved=shown[r],previous=current(saved),field=columns[c][0],row={...previous,cell_overrides:{...previous.cell_overrides},custom_cells:{...previous.custom_cells},cell_formats:{...previous.cell_formats}};
+    apply(changes){if(user?.read_only)return;const shown=rows.slice(page*100,(page+1)*100);for(const change of changes){const {r,c,value,reset,kind}=change,saved=shown[r],previous=current(saved),field=columns[c][0],row={...previous,cell_overrides:{...previous.cell_overrides},custom_cells:{...previous.custom_cells},cell_formats:{...previous.cell_formats}};
       if(kind==='format'){if(Object.keys(value).length)row.cell_formats[field]=value;else delete row.cell_formats[field];}
       else if(field.startsWith('custom_')){if(reset)delete row.custom_cells[field];else row.custom_cells[field]=value;}
       else if(fields.includes(field))row[field]=reset?null:value;
@@ -275,7 +275,7 @@
     const apply=button(exporting?'Download Excel':'Apply dates',async()=>{apply.disabled=true;error.textContent='';try{const a=from.value,b=mode.value==='day'?a:to.value;if(!validPeriod(a,b))throw new Error('Choose a valid period of up to 367 days ending today or earlier.');if(await (exporting?exportExcel(a,b):changePeriod(a,b)))$('sheet-dialog').close();else error.textContent='Resolve the unsaved changes or loading error before continuing.';}catch(e){error.textContent=e.message;}finally{apply.disabled=false;}},actions,'sheet-primary');apply.id='sheet-date-apply';draw();
   }
   async function mutateColumn(payload){if(!await save())throw new Error('Resolve the unsaved edits before changing columns.');const config=await api('store-hours/sheet/columns','POST',{...payload,revision:data.sheet.revision});data.sheet=config;await load();}
-  function columnDialog(action,id){
+  function columnDialog(action,id){if(user?.read_only)return;
     if(!data||loading)return;if(action==='delete'&&!columns.some(c=>c[0]===id&&id.startsWith('custom_'))){message('Default columns are protected. Select a custom column to delete.',true);return;}const position=grid.selection().active,column=data.sheet.columns.find(c=>c.id===id),content=openDialog(action==='add'?'Add a custom column':action==='rename'?'Rename column':'Remove custom column');
     let name,format;if(action!=='delete'){name=inputLabel('Column name',content,'text',column?.name||'');name.maxLength=60;format=selectLabel('Default cell format',content,[['text','Plain text'],['auto','Automatic'],['number','Number'],['currency','Currency'],['percent','Percent'],['date','Date'],['time','Time']],column?.format||'text');}
     else paragraph(`Remove “${column.name}” from the shared sheet? Its saved values and version history are retained. Default report columns cannot be removed.`,content);
@@ -302,7 +302,7 @@
     const entries=chosen.map(row=>rowIdentity(data.rows.find(r=>key(r)===key(row))||row));
     await api('store-hours/rows','POST',{action,rows:entries});await load();
   }
-  function removeRowsDialog(){
+  function removeRowsDialog(){if(user?.read_only)return;
     if(!data||loading)return;const selection=grid.selection();
     if(selection.kind!=='rows'){message('Select entire rows using their row numbers or Shift+Space first.',true);return;}
     const shown=visible(),chosen=[...new Set(selection.cells.map(p=>p.r))].map(r=>shown[r]);
@@ -312,7 +312,7 @@
     const error=paragraph('',content);error.className='sheet-dialog-error';const footer=document.createElement('div');footer.className='sheet-dialog-actions';content.append(footer);button('Cancel',()=>$('sheet-dialog').close(),footer);
     const submit=button('Remove rows',async()=>{submit.disabled=true;try{await changeRows('remove',chosen);$('sheet-dialog').close();message('Rows removed. Restore them through Edit > Restore removed rows.');}catch(e){error.textContent=e.message;}finally{submit.disabled=false;}},footer,'sheet-primary');
   }
-  async function restoreRowsDialog(){
+  async function restoreRowsDialog(){if(user?.read_only)return;
     if(loading||!await save())return;await load();if(!user)return;
     const content=openDialog('Restore removed rows'),removed=data?.removed_rows||[],chosen=new Set();
     paragraph('Removed rows in the current date, dealer, market, and store filters. Restore up to 100 at a time.',content);
@@ -322,7 +322,7 @@
     const error=paragraph('',content);error.className='sheet-dialog-error';const footer=document.createElement('div');footer.className='sheet-dialog-actions';content.append(footer);button('Cancel',()=>$('sheet-dialog').close(),footer);
     const submit=button('Restore rows',async()=>{if(!chosen.size||chosen.size>100){error.textContent='Select between 1 and 100 rows.';return;}submit.disabled=true;try{await changeRows('restore',[...chosen]);$('sheet-dialog').close();message('Rows restored with their saved values and formatting.');}catch(e){error.textContent=e.message;}finally{submit.disabled=false;}},footer,'sheet-primary');submit.disabled=!removed.length;
   }
-  function addRow(context){
+  function addRow(context){if(user?.read_only)return;
     if(!data)return;const content=openDialog('Add employee row'),stores=data.directory.map(s=>[JSON.stringify([s.dealer,s.store_id]),`${s.dealer} · ${s.market} · ${s.store}`]),store=selectLabel('Store',content,stores),date=inputLabel('Date',content,'date',context?.dealer?context.date:end),name=inputLabel('Employee name',content);date.max=data.today;name.maxLength=160;if(context?.dealer)store.value=JSON.stringify([context.dealer,context.store_id]);
     const error=paragraph('',content);error.className='sheet-dialog-error';const footer=document.createElement('div');footer.className='sheet-dialog-actions';content.append(footer);button('Cancel',()=>$('sheet-dialog').close(),footer);const submit=button('Add row',async()=>{submit.disabled=true;try{if(!await save())throw new Error('Resolve the unsaved edits before adding a row.');const [dealer,store_id]=JSON.parse(store.value);await api('store-hours/employees','POST',{dealer,store_id,date:date.value,employee:name.value});start=end=date.value;$('sheet-from').value=start;$('sheet-to').value=end;$('sheet-dealer').value='';$('sheet-market').value='';$('sheet-store').value='';$('sheet-search').value='';filterRules={};sort={};$('sheet-dialog').close();await load();message(base.compliance?'Employee added. Fill in their compliance checks.':'Employee added. Enter their times and save.');}catch(e){error.textContent=e.message;}finally{submit.disabled=false;}},footer,'sheet-primary');name.focus();
   }
@@ -418,13 +418,13 @@
     Data:[['Filter selected column',()=>columnMenu(columns[grid.selection().active.c][0])],['Clear all column filters',()=>{filterRules={};sort={};applyFilters();}],['Sync RT-POS sources',sync],['Upload store schedules',uploadSchedules]],
     Help:[['Spreadsheet tutorial',()=>grid.command('tutorial'),'F1'],['Keyboard commands',()=>grid.command('commands'),'F8'],['Custom columns & formatting',()=>{const content=openDialog('Working with your spreadsheet');paragraph('Use + Column to add a shared custom column. Each column heading opens filters, sorting, rename, and delete. Default report columns cannot be deleted. Removed custom columns and their saved values remain in version history.',content);paragraph('Select cells or a range, then choose a font family, bold, colors, alignment, wrapping, font size, borders, or number formats. Employee names display in uppercase, including clipboard copies and exports. Formatting changes display only; the cell-value bar always shows the underlying value. Custom cell values are plain data; formulas are not evaluated.',content);paragraph('People here shows who has this spreadsheet open. Each person has a matching colored cell outline and initial. Their selected ranges, including separate ranges and whole rows or columns, are highlighted in the same color. Hover over the initial or focus it with Tab to expand the full name; bold animated dots replace the initial while they edit that cell. Unfinished text stays private until saved. Indicators update every second and disappear after a disconnect.',content);paragraph('Live checks for saved changes every second. Incoming updates wait while you type or use a dialog. Different-cell edits merge automatically; Resolve conflict lets you choose between competing values for the same cell. Applying another person’s changes clears local undo history; your own autosaves preserve it.',content);paragraph('Filters apply to all loaded rows in your selected period. Editing and formatting apply to the current page of up to 100 rows. Edits autosave after you finish typing. Exports, syncs, and date changes wait for saving to finish. Column changes save immediately for everyone. Excel includes all filtered rows and active custom columns with their saved formats.',content);}]]
   };
-  for(const [name,items] of Object.entries(menus)){const trigger=button(name,e=>{const was=trigger.getAttribute('aria-expanded')==='true';closeMenu();if(was)return;trigger.setAttribute('aria-expanded','true');popup=document.createElement('div');popup.className='sheet-menu-popup';popup.setAttribute('role','menu');for(const [label,action,shortcut] of items){const b=button(label,()=>{closeMenu();action();},popup);b.setAttribute('role','menuitem');if(shortcut){const small=document.createElement('small');small.textContent=shortcut;b.append(small);}}document.body.append(popup);const box=trigger.getBoundingClientRect();popup.style.left=Math.min(box.left,innerWidth-popup.offsetWidth-8)+'px';popup.style.top=box.bottom+3+'px';popup.querySelector('button')?.focus();},$('sheet-menu'));trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-expanded','false');}
+  for(const [name,items] of Object.entries(menus)){const trigger=button(name,e=>{const was=trigger.getAttribute('aria-expanded')==='true';closeMenu();if(was)return;trigger.setAttribute('aria-expanded','true');popup=document.createElement('div');popup.className='sheet-menu-popup';popup.setAttribute('role','menu');for(const [label,action,shortcut] of items){if(user?.read_only&&!['Download Excel','Copy snapshot','Reload saved sheet','Change password','Back to portal','Copy','Report filters','Go to cell / range','Filter selected column','Clear all column filters'].includes(label))continue;const b=button(label,()=>{closeMenu();action();},popup);b.setAttribute('role','menuitem');if(shortcut){const small=document.createElement('small');small.textContent=shortcut;b.append(small);}}document.body.append(popup);const box=trigger.getBoundingClientRect();popup.style.left=Math.min(box.left,innerWidth-popup.offsetWidth-8)+'px';popup.style.top=box.bottom+3+'px';popup.querySelector('button')?.focus();},$('sheet-menu'));trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-expanded','false');}
   document.addEventListener('pointerdown',e=>{if(popup&&!popup.contains(e.target)&&!$('sheet-menu').contains(e.target))closeMenu();});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();if(popup&&['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const buttons=[...popup.querySelectorAll('button:not(:disabled)')],i=buttons.indexOf(document.activeElement);buttons[(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();}});
   function toggleFormat(field){const {active}=grid.selection(),fmt=visible()[active.r]?.cell_formats?.[columns[active.c][0]]||{};grid.format({[field]:!fmt[field]});}
   root.addEventListener('keydown',e=>{
     if(!(e.ctrlKey||e.metaKey)||e.altKey||!e.target.closest('td[data-grid-row]')||e.target.closest('input,textarea,[contenteditable=true]'))return;
     const add=e.key==='+'||e.key==='='||e.code==='NumpadAdd',remove=e.key==='-'||e.code==='NumpadSubtract';
-    if(!add&&!remove)return;e.preventDefault();e.stopPropagation();if(e.repeat||loading)return;
+    if(!add&&!remove)return;e.preventDefault();e.stopPropagation();if(e.repeat||loading||user?.read_only)return;
     const selection=grid.selection();if(selection.kind==='rows'){if(add)addRow(visible()[selection.active.r]);else removeRowsDialog();}
     else if(selection.kind==='all')message('Select row numbers or column headings to choose what to add or remove.',true);
     else columnDialog(add?'add':'delete',add?undefined:columns[selection.active.c]?.[0]);
@@ -455,7 +455,19 @@
   $('sheet-month').onclick=()=>changePeriod(today.slice(0,8)+'01',today);
   $('sheet-period-button').onclick=chooseDates;
   $('sheet-prev').onclick=()=>{page--;render();};$('sheet-next').onclick=()=>{page++;render();};
-  async function enter(person){user=person;if(user.must_change_password||user.rest_mode||(!person.is_owner&&person.page_access&&!person.page_access.includes(sheetPage))){user=null;location.replace('/internal#settings');return;}$('sheet-login').hidden=true;root.hidden=false;$('sheet-account').textContent=(person.display_name||person.username||'U').slice(0,1).toUpperCase();await load();}
+  function applyReadOnly(){
+    const readOnly=!!user?.read_only;
+    $('sheet-value').readOnly=readOnly;
+    $('sheet-value').placeholder=readOnly?'Select a cell to view its value':'Select a cell to edit its value';
+    for(const id of ['sheet-save','sheet-add-row','sheet-add-column'])$(id).hidden=readOnly;
+    root.querySelector('.sheet-autosave').hidden=readOnly;
+    root.querySelectorAll('.sheet-format-bar button,.sheet-format-bar select,.sheet-format-bar input').forEach(el=>{
+      if(!['sheet-zoom','sheet-filter-toggle'].includes(el.id))el.disabled=readOnly;
+    });
+    $('sheet-menu').querySelectorAll('button').forEach(el=>{el.hidden=readOnly&&['Insert','Format','Help'].includes(el.textContent);});
+    if(readOnly){$('sheet-dealer').replaceChildren(new Option('SRH','SRH'));$('sheet-market').value='';$('sheet-store').value='';}
+  }
+  async function enter(person){user=person;if(user.must_change_password||user.rest_mode||(!person.is_owner&&person.page_access&&!person.page_access.includes(sheetPage))){user=null;location.replace('/internal#settings');return;}$('sheet-login').hidden=true;root.hidden=false;applyReadOnly();$('sheet-account').textContent=(person.display_name||person.username||'U').slice(0,1).toUpperCase();await load();}
   $('sheet-account').onclick=async()=>{if(!await save())return;await api('logout','POST',{});location.reload();};
   $('sheet-login-form').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button[type=submit]');submit.disabled=true;try{const result=await api('login','POST',{username:$('sheet-username').value.trim(),password:$('sheet-password').value});$('sheet-password').value='';await enter(result.user);}catch(error){$('sheet-login-error').textContent=error.message;}finally{submit.disabled=false;}};
   window.addEventListener('beforeunload',e=>{if(drafts.size||grid.isEditing()){e.preventDefault();e.returnValue='';}});

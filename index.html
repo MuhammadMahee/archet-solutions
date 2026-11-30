@@ -416,6 +416,7 @@ async function submit(form, errorId, action) {
 }
 function canOpen(name) {
   if (!currentUser || currentUser.must_change_password) return false;
+  if (currentUser.dealer_access) return currentUser.page_access.includes(name);
   if (['overview','quotes'].includes(name) && !(currentUser.is_owner && currentUser.username.toLowerCase()==='mahee')) return false;
   if (name === 'users' && currentUser.role !== 'admin') return false;
   if (name === 'case-report' && currentUser.role !== 'admin') return false;

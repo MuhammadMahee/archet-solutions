@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from api.sheet_types import compliance, sheet_table, report_columns, CHECK_FIELDS, CHECK_COLORS, CAMERA_OFFLINE
 from api.portal import PortalError, body, require_user
+from api.account_scope import dealer_scope
 
 NUMBER_FORMATS = {'auto','text','number','currency','percent','date','time'}
 FONT_FAMILIES = {'Arial','Calibri','Aptos','Cambria','Times New Roman','Georgia','Verdana','Tahoma','Trebuchet MS','Segoe UI','Courier New','Consolas'}
@@ -157,8 +158,17 @@ def filter_rows(rows, columns, filters, sort):
 def report():
     from api import store_hours as sh
     data=sh.report_data(*sh.report_range())
-    with sh.connect() as conn:
-        config=settings(conn)
+    if dealer_scope() is not None:
+        # Global custom-column definitions and archived rows are shared across
+        # dealers. Scoped viewers receive only the built-in report columns.
+        config = dict(columns=[], revision=0)
+        data['removed_rows'] = []
+        for row in data['rows']:
+            row['custom_cells'] = {}
+            row['cell_formats'] = {k: v for k, v in (row.get('cell_formats') or {}).items() if not k.startswith('custom_')}
+    else:
+        with sh.connect() as conn:
+            config=settings(conn)
     custom=[c for c in config['columns'] if not c.get('deleted')]
     data['sheet']=config
     data['columns']=report_columns()+[(c['id'],c['name']) for c in custom]
@@ -226,6 +236,9 @@ def format_excel_cell(cell, value, fmt):
 def live_revision():
     from api import store_hours as sh
     with sh.connect() as conn:
+        if dealer_scope() is not None:
+            return str(conn.execute(f'select max(recorded_at) as revision from {sheet_table("versions")} where dealer=any(%s)',
+                                    (list(dealer_scope()),)).fetchone()['revision'])
         return str(conn.execute(f'select revision from {sheet_table("live_revision")} where id=true').fetchone()['revision'])
 
 
@@ -307,6 +320,8 @@ def register(app):
     @app.post('/api/internal/store-hours/sheet/presence')
     @require_user()
     def sheet_presence():
+        if dealer_scope() is not None:
+            return jsonify(peers=[], revision=live_revision())
         peers=update_presence(body(),g.portal_user,g.session_hash)
         return jsonify(peers=peers,revision=live_revision())
 

@@ -45,6 +45,7 @@
   function render(result) {
     summary(result);
     options('dealer',result.dealers.map(d => d.name),'All Dealers');
+    if(currentUser?.dealer_access){el('dealer').replaceChildren(...result.dealers.map(d=>new Option(d.name,d.name)));el('dealer').value=currentUser.dealer_access[0];}
     options('market',result.markets,'All Markets'); options('store',result.stores,'All Stores');
     theme();
     const label = result.start === result.end ? dateLabel(result.start) : dateLabel(result.start) + ' – ' + dateLabel(result.end);
@@ -69,7 +70,7 @@
     });
     table.tFoot.innerHTML = '<tr><td colspan="3">TOTAL</td>' + columns.slice(3).map(([k])=>'<td>'+escapeHTML(text(k,result.totals[k]))+'</td>').join('') + '</tr>';
     el('empty').hidden = result.rows.length>0; el('copy').disabled = !result.rows.length; el('excel').disabled = !result.rows.length;
-    el('sync').hidden = currentUser?.role !== 'admin';
+    el('sync').hidden = currentUser?.role !== 'admin' || currentUser?.read_only;
   }
   async function load() {
     const id = ++revision; theme(); message('');

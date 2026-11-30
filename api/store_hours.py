@@ -29,6 +29,7 @@ from api.calling_tree import active_roster, clean
 from api.sheet_types import compliance, sheet_table, report_columns, CHECK_FIELDS, CAMERA_OFFLINE, cell_colors
 from api.portal import PortalError, body, require_user
 from api.dealer_policy import RETIRED_DEALERS
+from api.account_scope import dealer_scope, scoped_rows
 from api.store_schedules import scheduled_hours
 from api.store_names import store_name, store_labels
 from api.store_hours_directory import (roster_with_schedules, hours_for_store, parse_schedule_workbook,
@@ -413,18 +414,27 @@ def report_range():
 
 def report_data(start, end):
     with connect() as conn:
-        roster = roster_with_schedules(conn)
+        roster = scoped_rows(roster_with_schedules(conn))
         reviews = conn.execute(f'select * from {sheet_table("reviews")} where report_date between %s and %s', (start, end)).fetchall()
         employee_reviews = conn.execute(f"""select * from {sheet_table('employee_reviews')} where
             report_date between %s and %s or cell_overrides->>'date' between %s and %s""",
             (start, end, start.isoformat(), end.isoformat())).fetchall()
+        reviews = scoped_rows(reviews)
+        employee_reviews = scoped_rows(employee_reviews)
         reviews += employee_reviews
         extra_days = sorted({r['report_date'] for r in employee_reviews if not start <= r['report_date'] <= end})
         args = (start, end, extra_days)
         punches = conn.execute('select * from public.store_time_punches where report_date between %s and %s or report_date=any(%s)', args).fetchall()
         manual = conn.execute(f'select * from {sheet_table("manual_employees")} where report_date between %s and %s or report_date=any(%s)', args).fetchall()
         imports = conn.execute('select * from public.store_hours_imports where report_date between %s and %s or report_date=any(%s)', args).fetchall()
-        earliest = conn.execute('select min(report_date) as day from public.store_hours_imports').fetchone()['day']
+        if dealer_scope() is not None:
+            earliest = conn.execute('select min(report_date) as day from public.store_hours_imports where source_id=any(%s)',
+                                    ([key for key, value in SOURCES.items() if value in dealer_scope()],)).fetchone()['day']
+        else:
+            earliest = conn.execute('select min(report_date) as day from public.store_hours_imports').fetchone()['day']
+    punches = scoped_rows(punches, 'source_id', SOURCES)
+    manual = scoped_rows(manual)
+    imports = scoped_rows(imports, 'source_id', SOURCES)
     dealer, market, sid = (request.args.get(k, '') for k in ('dealer', 'market', 'store'))
     candidates = [s for s in roster if not dealer or s['dealer'] == dealer]
     identities = {(s['dealer'],s['store_id']) for s in candidates}
@@ -547,6 +557,8 @@ def excel_report(data):
                    ('Schedules', 'OPENING TIMING FOR ALL DEALERS.xlsx: Monday-Friday, Saturday, Sunday; date-specific overrides take priority.'),
                    ('Schedule correction', 'Connect Monday-Saturday opening is 10:00 AM, confirmed by the user.'),
                    ('Times', 'Source and camera times are store-local wall times.')]:
+        if dealer_scope() is not None and values[0] in ('Connect chargebacks', 'Schedule correction', 'Schedules'):
+            continue
         meta.append(values)
     if compliance():
         meta.delete_rows(6, meta.max_row-5)
