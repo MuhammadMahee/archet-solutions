@@ -63,7 +63,8 @@ def report_workbook(data, portal_url):
     def sheet(name, headers, widths, note):
         result = book.add_worksheet(name)
         result.write_row(0, 0, ['Case Report', data['start'] + ' through ' + data['end']])
-        result.write_string(1, 0, note)
+        if note:
+            result.write_string(1, 0, note)
         result.write_row(2, 0, headers, header)
         result.freeze_panes(3, 0)
         result.set_row(2, 30)
@@ -83,15 +84,10 @@ def report_workbook(data, portal_url):
     rankings = sheet('Submission rankings',
         ['User', 'Username', 'Submitted', 'Approved', 'Pending', 'Not Approved'], [28, 24, 16, 16, 16, 18],
         'Portal approval statuses at export; violation dates inclusive.')
-    employee_note = ('Approved only; one count per username/date/type. Rejections: 0-2 days Rs 0; 3-5 Rs 1,000; 6-8 Rs 2,000; '
-                     '9+ Rs 1,000 + 10% of approved rejection commission. Theft: Rs 2,500/day. '
-                     'Enter commission in yellow cells; revise it if approvals change.')
     employees = sheet('Employee summary',
         ['Username', 'Name', 'Rejections (approved days)', 'Theft (approved days)', 'Theft deduction (Rs)',
-         'Approved rejection commission (Rs)', 'Rejection deduction (Rs)', 'Total deduction (Rs)'],
-        [24, 32, 24, 24, 24, 32, 28, 28], employee_note)
-    employees.set_row(1, 58, text)
-    employees.merge_range(1, 0, 1, 7, employee_note, text)
+         'Approved rejection commission (Rs)', 'Rejection deduction (Rs)', 'Total deduction (Rs)', 'Filled by'],
+        [24, 32, 24, 24, 24, 32, 28, 28, 36], '')
     employees.set_row(2, 44)
     summary.set_column(9, 10, None, None, {'hidden': True})
 
@@ -148,6 +144,7 @@ def report_workbook(data, portal_url):
     missing_commission = book.add_format({'bg_color': '#FFF2CC', 'font_color': '#9C5700'})
     for number, row in enumerate(data['employee_summary'], 3):
         write_row(employees, number, [row['username'], row['name']])
+        employees.write_string(number, 8, ILLEGAL_CHARACTERS_RE.sub('', row['filled_by']))
         for col, source, key in ((2, 'J', 'rejections'), (3, 'K', 'theft')):
             employees.write_formula(number, col,
                 f'=ROUND(SUMPRODUCT(--(Summary!$C$4:$C${last}=A{number + 1}),Summary!${source}$4:${source}${last}),0)',
@@ -155,14 +152,9 @@ def report_workbook(data, portal_url):
         employees.write_formula(number, 4, f'=D{number + 1}*2500', money, row['theft'] * 2500)
         excel_row = number + 1
         employees.write_blank(number, 5, None, commission_input)
-        employees.write_comment(number, 5,
-            'Enter this employee\'s total commission in Rs for approved Rejections in this report period. '
-            'Enter 0 if there is no commission. This amount is required at 9 or more approved rejection days. '
-            'Update it when you change the approved cases on Summary. This input is saved only in this workbook.')
         employees.data_validation(number, 5, number, 5, {
             'validate': 'decimal', 'criteria': '>=', 'value': 0,
-            'input_title': 'Approved commission (Rs)',
-            'input_message': 'Total commission for approved rejection cases in this period. Zero is allowed.',
+            'show_input': False,
             'error_title': 'Invalid commission', 'error_message': 'Enter a number of Rs, zero or greater.',
             'error_type': 'stop'})
         # A blank commission must not produce an apparently final deduction at 9+ days.
@@ -178,7 +170,7 @@ def report_workbook(data, portal_url):
         employees.conditional_format(3, 6, len(data['employee_summary']) + 2, 7,
             {'type': 'text', 'criteria': 'containing', 'value': 'Enter commission', 'format': missing_commission})
     for target, count, columns in ((summary, len(data['rows']), 12), (details, len(data['rows']), 18),
-                                   (rankings, len(data['ranking']), 6), (employees, len(data['employee_summary']), 8)):
+                                   (rankings, len(data['ranking']), 6), (employees, len(data['employee_summary']), 9)):
         target.autofilter(2, 0, count + 2, columns - 1)
     book.close()
     output.seek(0)
@@ -313,9 +305,12 @@ def report_data(start, end, offset=0, *, export=False):
             order by submitted desc,user_name,user_id''', (start,end)).fetchall()
         employee_summary = conn.execute('''select upper(trim(c.employee_ntid)) as username,
             (array_agg(trim(c.employee_name) order by c.violation_date desc,c.submitted_at desc,c.id desc))[1] as name,
+            string_agg(distinct coalesce(nullif(trim(u.display_name),''),u.username), ', '
+                order by coalesce(nullif(trim(u.display_name),''),u.username)) as filled_by,
             count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='rejections') as rejections,
             count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='theft') as theft
-            from public.violation_cases c where c.deleted_at is null and c.violation_date between %s and %s
+            from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
+            where c.deleted_at is null and c.violation_date between %s and %s
             and lower(trim(c.case_type)) in ('rejections','theft')
             group by upper(trim(c.employee_ntid)) order by rejections desc,name,username''', (start,end)).fetchall()
         # Full scenario text and recipients are needed only for the workbook.

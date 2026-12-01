@@ -42,7 +42,7 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
             for status in ('approved', 'approved', 'pending', 'not_approved')]
     rows.append({**rows[0], 'id': str(uuid4()), 'case_type': 'Theft'})
     data = dict(start='2026-11-01', end='2026-11-01', rows=rows, ranking=[],
-                employee_summary=[dict(username='00123', name='=Employee', rejections=1, theft=1)])
+                employee_summary=[dict(username='00123', name='=Employee', filled_by='=Original submitter', rejections=1, theft=1)])
     output = cases.report_workbook(data, 'https://portal.example/internal')
     book = load_workbook(output)
     summary, details = book['Summary'], book['Violation details']
@@ -71,6 +71,8 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     assert cached['Employee summary']['E4'].value == 2500
     assert cached['Employee summary']['G4'].value == 0
     assert cached['Employee summary']['H4'].value == 2500
+    assert book['Employee summary']['I4'].value == '=Original submitter'
+    assert book['Employee summary']['I4'].data_type == 's'
     with ZipFile(output) as archive:
         assert 'xl/featurePropertyBag/featurePropertyBag.xml' in archive.namelist()
         assert b'Checkbox' in archive.read('xl/featurePropertyBag/featurePropertyBag.xml')
@@ -95,7 +97,7 @@ def test_report_rejection_penalty_thresholds_and_commission_input(days, expected
     rows.extend([{**example, 'id': str(uuid4()), 'case_type': kind, 'status': status}
                  for kind, status in [('Rejections', 'pending'), ('Theft', 'approved'), ('Theft', 'approved')]])
     output = cases.report_workbook(dict(start='2026-11-01', end='2026-11-30', rows=rows,
-        ranking=[], employee_summary=[dict(username='EMP1', name='Employee', rejections=days, theft=1)]),
+        ranking=[], employee_summary=[dict(username='EMP1', name='Employee', filled_by='Original submitter', rejections=days, theft=1)]),
         'https://portal.example/internal')
     cached = load_workbook(output, data_only=True)['Employee summary']
     assert cached['C4'].value == days
@@ -108,14 +110,19 @@ def test_report_rejection_penalty_thresholds_and_commission_input(days, expected
     assert sheet['G4'].value == '=IF(C4<9,INT(C4/3)*1000,IF(AND(ISNUMBER(F4),F4>=0),ROUND(1000+F4*10%,2),"Enter commission"))'
     assert sheet['H4'].value == '=IF(ISNUMBER(G4),E4+G4,"Enter commission")'
     assert sheet['F4'].fill.fgColor.rgb == 'FFFFF2CC'
-    assert 'approved Rejections' in sheet['F4'].comment.text
+    assert sheet['F4'].comment is None
+    assert all(cell.value is None for cell in sheet[2])
+    assert sheet['I3'].value == 'Filled by'
+    assert sheet['I4'].value == 'Original submitter'
     validation = sheet.data_validations.dataValidation[0]
     assert str(validation.sqref) == 'F4'
     assert validation.type == 'decimal' and validation.operator == 'greaterThanOrEqual'
     # OOXML omits the default stop style; Excel still rejects invalid input.
     assert validation.formula1 == '0' and validation.errorStyle in (None, 'stop')
     assert validation.showErrorMessage
-    assert sheet.auto_filter.ref == 'A3:H4'
+    assert not validation.showInputMessage
+    assert validation.prompt is None
+    assert sheet.auto_filter.ref == 'A3:I4'
 
 
 def test_employee_summary_approved_distinct_days_across_senders_and_pages(client,store,case_db):
@@ -142,12 +149,14 @@ def test_employee_summary_approved_distinct_days_across_senders_and_pages(client
     login(client)
     report = client.get(f'/api/internal/cases/report?start={start}&end={end}').json
     assert len(report['rows']) == 50 and report['has_more']
+    assert {r['username']: r['filled_by'] for r in report['employee_summary']} == {'00123': 'Mahee, Member', 'OTHER': 'Member'}
     assert {r['username']: (r['rejections'], r['theft']) for r in report['employee_summary']} == {'00123': (2, 1), 'OTHER': (1, 0)}
     exported = client.get(f'/api/internal/cases/report/export?start={start}&end={end}')
     assert exported.status_code == 200
     book = load_workbook(BytesIO(exported.data), data_only=True)
     assert book['Employee summary']['C4'].value == 2
     assert book['Employee summary']['D4'].value == 1
+    assert book['Employee summary']['I4'].value == 'Mahee, Member'
 
 
 @pytest.mark.parametrize('field,value',[

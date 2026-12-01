@@ -66,7 +66,7 @@ def main():
                 page.locator('#case-store').select_option('C1')
                 page.locator('#case-type').select_option('Custom')
                 expect(page.locator('#case-custom')).to_be_visible()
-                page.locator('#case-custom').fill('Receipt mismatch')
+                page.locator('#case-custom').fill('Rejections')
                 page.locator('#case-ntid').fill('example-001')
                 page.locator('#case-employee').fill('Example Employee')
                 page.locator('#case-subject').fill('Invoice needs a review')
@@ -104,6 +104,9 @@ def main():
                 owner.locator('.nav [data-page="case-report"]').click()
                 expect(owner.locator('#case-ranking')).to_contain_text('Member')
                 expect(owner.locator('#case-report-table')).to_contain_text('EXAMPLE-001')
+                expect(owner.locator('#case-employee-summary')).to_contain_text('Member')
+                expect(owner.locator('#case-employee-summary th')).to_contain_text(['Username','Name','Filled by','Rejections','Theft','Theft deduction (Rs)'])
+                expect(owner.locator('.case-ranking-panel').filter(has=owner.locator('#case-employee-summary')).locator('p')).to_have_count(0)
                 assert owner.locator('#case-report-table th').all_text_contents()==['Unique ID','Date','Sender','Filled by','Employee NTID','Employee Name','Case Type','Status']
                 # Export reads the current date inputs even before View report is clicked.
                 previous=(cases.today()-timedelta(days=1)).isoformat()
@@ -121,6 +124,9 @@ def main():
                 workbook=load_workbook(BytesIO(Path(downloaded.value.path()).read_bytes()))
                 assert workbook['Summary']['C4'].value=='EXAMPLE-001'
                 assert workbook['Summary']['L4'].value == workbook['Violation details']['R4'].value == 'Member'
+                assert workbook['Employee summary']['I4'].value == 'Member'
+                assert all(cell.value is None for cell in workbook['Employee summary'][2])
+                assert all(cell.comment is None for row in workbook['Employee summary'] for cell in row)
                 cid=workbook['Summary']['F4'].value
                 assert workbook['Summary']['G4'].value is True
                 assert workbook['Violation details']['A4'].value==cid
