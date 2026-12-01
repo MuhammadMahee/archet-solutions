@@ -9,8 +9,7 @@ from uuid import UUID
 
 from flask import g, jsonify, request, send_file
 from PIL import Image, ImageOps, UnidentifiedImageError
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
+from xlsxwriter import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from psycopg.types.json import Jsonb
 
@@ -52,42 +51,134 @@ def report_dates():
     return start, end
 
 
-def report_workbook(data):
-    def append(sheet, values):
-        sheet.append([ILLEGAL_CHARACTERS_RE.sub('', value) if isinstance(value, str) else value
-                      for value in values])
-
-    book = Workbook()
-    details = book.active
-    details.title = 'Violation details'
-    rankings = book.create_sheet('Submission rankings')
-    for sheet, headers, widths in (
-        (details, ['Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type'], [15, 28, 24, 32, 40]),
-        (rankings, ['User', 'Username', 'Submitted', 'Approved', 'Pending', 'Not Approved'], [28, 24, 16, 16, 16, 18]),
-    ):
-        sheet.append(['Case Report', data['start'] + ' through ' + data['end']])
-        sheet.append(['Violation dates inclusive; all approval statuses'])
-        sheet.append(headers)
-        sheet.freeze_panes = 'A4'
-        for cell, width in zip(sheet[3], widths):
-            cell.font = Font(bold=True, color='FFFFFF')
-            cell.fill = PatternFill('solid', fgColor='102439')
-            sheet.column_dimensions[cell.column_letter].width = width
-    for row in data['rows']:
-        append(details, [date.fromisoformat(row['date']), row['user'], row['employee_ntid'],
-                         row['employee_name'], row['case_type']])
-        details.cell(details.max_row, 1).number_format = 'mmm d, yyyy'
-    for row in data['ranking']:
-        append(rankings, [row[key] for key in ('user_name', 'username', 'submitted', 'approved', 'pending', 'not_approved')])
-    for sheet in book:
-        sheet.auto_filter.ref = f'A3:{sheet.cell(sheet.max_row, sheet.max_column).coordinate}'
-        for row in sheet:
-            for cell in row:
-                if isinstance(cell.value, str):
-                    # Preserve user-provided text as text, including leading '=' and NTID zeros.
-                    cell.data_type = 's'
+def report_workbook(data, portal_url):
     output = BytesIO()
-    book.save(output)
+    # Only formulas and links written explicitly below are executable. Case text is literal.
+    book = Workbook(output, {'in_memory': True, 'strings_to_formulas': False, 'strings_to_urls': False})
+    header = book.add_format({'bold': True, 'font_color': '#FFFFFF', 'bg_color': '#102439', 'text_wrap': True})
+    text = book.add_format({'valign': 'top', 'text_wrap': True})
+    date_format = book.add_format({'num_format': 'mmm d, yyyy', 'valign': 'top'})
+    green = book.add_format({'bg_color': '#DFF5E9', 'font_color': '#146344'})
+
+    def sheet(name, headers, widths, note):
+        result = book.add_worksheet(name)
+        result.write_row(0, 0, ['Case Report', data['start'] + ' through ' + data['end']])
+        result.write_string(1, 0, note)
+        result.write_row(2, 0, headers, header)
+        result.freeze_panes(3, 0)
+        result.set_row(2, 30)
+        for col, width in enumerate(widths):
+            result.set_column(col, col, width, text)
+        return result
+
+    summary = sheet('Summary',
+        ['Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type', 'Unique ID', 'Approved', 'Portal link', 'Portal status', 'Rejection day share', 'Theft day share'],
+        [15, 28, 24, 32, 40, 40, 14, 22, 18, 20, 20],
+        'Check Approved to update Violation details. Workbook changes do not update the portal. Older Excel: use TRUE/FALSE.')
+    details = sheet('Violation details',
+        ['Unique ID', 'Approved', 'Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type',
+         'Subject', 'Scenario', 'Dealer', 'Store ID', 'Store Name', 'To', 'CC', 'Submitted at', 'Portal status', 'Portal link'],
+        [40, 18, 15, 28, 24, 32, 40, 40, 80, 22, 20, 28, 35, 35, 28, 18, 22],
+        'Approval follows the matching Unique ID on Summary. Open the portal link for pictures and review/edit history.')
+    rankings = sheet('Submission rankings',
+        ['User', 'Username', 'Submitted', 'Approved', 'Pending', 'Not Approved'], [28, 24, 16, 16, 16, 18],
+        'Portal approval statuses at export; violation dates inclusive.')
+    employee_note = ('Approved only; one count per username/date/type. Rejections: 0-2 days Rs 0; 3-5 Rs 1,000; 6-8 Rs 2,000; '
+                     '9+ Rs 1,000 + 10% of approved rejection commission. Theft: Rs 2,500/day. '
+                     'Enter commission in yellow cells; revise it if approvals change.')
+    employees = sheet('Employee summary',
+        ['Username', 'Name', 'Rejections (approved days)', 'Theft (approved days)', 'Theft deduction (Rs)',
+         'Approved rejection commission (Rs)', 'Rejection deduction (Rs)', 'Total deduction (Rs)'],
+        [24, 32, 24, 24, 24, 32, 28, 28], employee_note)
+    employees.set_row(1, 58, text)
+    employees.merge_range(1, 0, 1, 7, employee_note, text)
+    employees.set_row(2, 44)
+    summary.set_column(9, 10, None, None, {'hidden': True})
+
+    def write_row(target, row_number, values):
+        target.write_row(row_number, 0, [ILLEGAL_CHARACTERS_RE.sub('', value) if isinstance(value, str) else value
+                                       for value in values])
+
+    last = len(data['rows']) + 3
+    day_counts = {}
+    for row in data['rows']:
+        if row['status'] == 'approved':
+            key = (row['employee_ntid'].strip().upper(), row['date'], row['case_type'].strip().lower())
+            day_counts[key] = day_counts.get(key, 0) + 1
+    for number, row in enumerate(data['rows'], 3):
+        approved = row['status'] == 'approved'
+        portal_status = {'approved': 'Approved', 'pending': 'Pending', 'not_approved': 'Not Approved'}[row['status']]
+        url = portal_url + '?case=' + row['id'] + '#cases'
+        username = row['employee_ntid'].strip().upper()
+        kind = row['case_type'].strip().lower()
+        case_type = kind.title() if kind in ('rejections', 'theft') else row['case_type']
+        write_row(summary, number, [None, row['user'], username, row['employee_name'],
+                                   case_type, row['id'], None, None, portal_status])
+        summary.write_datetime(number, 0, date.fromisoformat(row['date']), date_format)
+        summary.insert_checkbox(number, 6, approved)
+        summary.write_url(number, 7, url, string='View case in portal')
+        write_row(details, number, [row['id'], None, None, row['user'], row['employee_ntid'],
+            row['employee_name'], row['case_type'], row['subject'], row['body'], row['dealer'],
+            row['store_id'], row['store_name'], row['to_recipients'], row['cc_recipients'],
+            row['submitted_at'], portal_status])
+        details.write_datetime(number, 2, date.fromisoformat(row['date']), date_format)
+        # Match by ID, so sorting either worksheet cannot approve a different case.
+        excel_row = number + 1
+        criteria = f'"="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(C{excel_row},"~","~~"),"*","~*"),"?","~?")'
+        for col, case_kind in ((9, 'Rejections'), (10, 'Theft')):
+            share = (1 / day_counts[(username, row['date'], kind)] if approved and kind == case_kind.lower() else 0)
+            formula = (f'=IF(AND(E{excel_row}="{case_kind}",G{excel_row}),1/COUNTIFS('
+                       f'$C$4:$C${last},{criteria},$A$4:$A${last},A{excel_row},'
+                       f'$E$4:$E${last},E{excel_row},$G$4:$G${last},TRUE),0)')
+            summary.write_formula(number, col, formula, None, share)
+        formula = (f'=IFERROR(IF(INDEX(Summary!$G$4:$G${last},MATCH(A{excel_row},Summary!$F$4:$F${last},0)),'
+                   f'"Approved",IF(P{excel_row}="Not Approved","Not Approved","Pending")),"ID not found")')
+        details.write_formula(number, 1, formula, None, portal_status)
+        details.write_url(number, 16, url, string='View case in portal')
+        details.set_row(number, 75)
+    if data['rows']:
+        summary.conditional_format(3, 0, last - 1, 8, {'type': 'formula', 'criteria': '=$G4=TRUE', 'format': green})
+        details.conditional_format(3, 0, last - 1, 16, {'type': 'formula', 'criteria': '=$B4="Approved"', 'format': green})
+    for number, row in enumerate(data['ranking'], 3):
+        write_row(rankings, number, [row[key] for key in ('user_name', 'username', 'submitted', 'approved', 'pending', 'not_approved')])
+    money = book.add_format({'num_format': '"Rs "#,##0.00'})
+    commission_input = book.add_format({'num_format': '"Rs "#,##0.00', 'bg_color': '#FFF2CC'})
+    missing_commission = book.add_format({'bg_color': '#FFF2CC', 'font_color': '#9C5700'})
+    for number, row in enumerate(data['employee_summary'], 3):
+        write_row(employees, number, [row['username'], row['name']])
+        for col, source, key in ((2, 'J', 'rejections'), (3, 'K', 'theft')):
+            employees.write_formula(number, col,
+                f'=ROUND(SUMPRODUCT(--(Summary!$C$4:$C${last}=A{number + 1}),Summary!${source}$4:${source}${last}),0)',
+                None, row[key])
+        employees.write_formula(number, 4, f'=D{number + 1}*2500', money, row['theft'] * 2500)
+        excel_row = number + 1
+        employees.write_blank(number, 5, None, commission_input)
+        employees.write_comment(number, 5,
+            'Enter this employee\'s total commission in Rs for approved Rejections in this report period. '
+            'Enter 0 if there is no commission. This amount is required at 9 or more approved rejection days. '
+            'Update it when you change the approved cases on Summary. This input is saved only in this workbook.')
+        employees.data_validation(number, 5, number, 5, {
+            'validate': 'decimal', 'criteria': '>=', 'value': 0,
+            'input_title': 'Approved commission (Rs)',
+            'input_message': 'Total commission for approved rejection cases in this period. Zero is allowed.',
+            'error_title': 'Invalid commission', 'error_message': 'Enter a number of Rs, zero or greater.',
+            'error_type': 'stop'})
+        # A blank commission must not produce an apparently final deduction at 9+ days.
+        rejection = row['rejections'] // 3 * 1000 if row['rejections'] < 9 else 'Enter commission'
+        employees.write_formula(number, 6,
+            f'=IF(C{excel_row}<9,INT(C{excel_row}/3)*1000,'
+            f'IF(AND(ISNUMBER(F{excel_row}),F{excel_row}>=0),ROUND(1000+F{excel_row}*10%,2),"Enter commission"))',
+            money, rejection)
+        employees.write_formula(number, 7,
+            f'=IF(ISNUMBER(G{excel_row}),E{excel_row}+G{excel_row},"Enter commission")', money,
+            rejection + row['theft'] * 2500 if isinstance(rejection, int) else rejection)
+    if data['employee_summary']:
+        employees.conditional_format(3, 6, len(data['employee_summary']) + 2, 7,
+            {'type': 'text', 'criteria': 'containing', 'value': 'Enter commission', 'format': missing_commission})
+    for target, count, columns in ((summary, len(data['rows']), 9), (details, len(data['rows']), 17),
+                                   (rankings, len(data['ranking']), 6), (employees, len(data['employee_summary']), 8)):
+        target.autofilter(2, 0, count + 2, columns - 1)
+    book.close()
     output.seek(0)
     return output
 
@@ -216,13 +307,27 @@ def report_data(start, end, offset=0, *, export=False):
             from public.violation_cases c join public.portal_users u on u.id=coalesce(c.sender_id,c.submitted_by)
             where c.deleted_at is null and c.violation_date between %s and %s group by coalesce(c.sender_id,c.submitted_by),u.username,u.display_name
             order by submitted desc,user_name,user_id''', (start,end)).fetchall()
-        rows = conn.execute('''select c.id,c.violation_date as date,c.sender_name as "user",
-            c.employee_ntid,c.employee_name,c.case_type from public.violation_cases c
+        employee_summary = conn.execute('''select upper(trim(c.employee_ntid)) as username,
+            (array_agg(trim(c.employee_name) order by c.violation_date desc,c.submitted_at desc,c.id desc))[1] as name,
+            count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='rejections') as rejections,
+            count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='theft') as theft
+            from public.violation_cases c where c.deleted_at is null and c.violation_date between %s and %s
+            and lower(trim(c.case_type)) in ('rejections','theft')
+            group by upper(trim(c.employee_ntid)) order by rejections desc,name,username''', (start,end)).fetchall()
+        # Full scenario text and recipients are needed only for the workbook.
+        extra = ''' ,c.subject,c.body,c.dealer,c.store_id,c.store_name,c.submitted_at,
+            coalesce((select string_agg(r.recipient_name, ', ' order by r.recipient_name,r.user_id)
+                from public.case_recipients r where r.case_id=c.id and r.kind='to'),'') as to_recipients,
+            coalesce((select string_agg(r.recipient_name, ', ' order by r.recipient_name,r.user_id)
+                from public.case_recipients r where r.case_id=c.id and r.kind='cc'),'') as cc_recipients''' if export else ''
+        rows = conn.execute(f'''select c.id,c.violation_date as date,c.sender_name as "user",
+            c.employee_ntid,c.employee_name,c.case_type,c.status {extra} from public.violation_cases c
             where c.deleted_at is null and c.violation_date between %s and %s
             order by c.violation_date desc,c.submitted_at desc,c.id desc limit %s offset %s''',
             (start,end,None if export else PAGE_SIZE+1,0 if export else offset)).fetchall()
     return dict(rows=[serial(r) for r in (rows if export else rows[:PAGE_SIZE])],
-                ranking=[serial(r) for r in ranking], total=sum(r['submitted'] for r in ranking),
+                ranking=[serial(r) for r in ranking], employee_summary=[serial(r) for r in employee_summary],
+                total=sum(r['submitted'] for r in ranking),
                 has_more=not export and len(rows)>PAGE_SIZE, start=start.isoformat(), end=end.isoformat())
 
 
@@ -320,7 +425,7 @@ def register_cases(app):
     @require_user(admin=True)
     def case_report_export():
         start, end = report_dates()
-        return send_file(report_workbook(report_data(start, end, export=True)), as_attachment=True,
+        return send_file(report_workbook(report_data(start, end, export=True), request.url_root.rstrip('/') + '/internal'), as_attachment=True,
                          download_name=f'Case-Report-{start}-to-{end}.xlsx',
                          mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 

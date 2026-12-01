@@ -248,18 +248,22 @@
       <div class="sales-panel"><div class="tree-table-scroll"><table id="tree-table"><thead><tr><th>S. No</th><th>Carrier</th><th>Dealer</th><th>DM</th><th>Store ID</th><th>State</th><th>Dealer Code</th><th>Door Code</th><th>SAP ID</th><th>Market</th><th>Market Live Time</th><th>Store Name</th><th>Address</th><th>ZIP Code</th></tr></thead><tbody></tbody></table></div><div class="sales-empty" id="tree-empty" hidden>No Calling Tree uploaded yet.</div></div>
     </section>
     <section id="page-cases" class="case-page" hidden>
+      <form class="case-lookup panel" data-case-lookup><label>Unique ID<input name="case_id" placeholder="Paste a case ID from Excel" required maxlength="36"></label><button class="subtle">Open case</button></form>
       <div class="page-head row between"><div><div class="eyebrow">TEAM OPERATIONS</div><h1>Drop cases</h1><p class="muted">Document a violation. Keep the right people informed.</p></div><button class="primary" data-case-compose>+ Drop cases</button></div>
       <div class="case-mailbox panel"><div class="case-toolbar"><h2>Case history</h2><label id="case-scope-label" hidden>View<select id="case-scope"><option value="all">All cases</option><option value="sent">My sent cases</option></select></label><label>Status<select id="case-status"><option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="not_approved">Not Approved</option></select></label><button class="subtle" id="case-refresh">Refresh</button></div><div id="case-history" aria-live="polite"></div><div class="pager"><button class="subtle" id="case-prev">← Previous</button><span id="case-page-number" class="muted small"></span><button class="subtle" id="case-next">Next →</button></div></div>
     </section>
     <section id="page-inbox" class="case-page" hidden>
+      <form class="case-lookup panel" data-case-lookup><label>Unique ID<input name="case_id" placeholder="Paste a case ID from Excel" required maxlength="36"></label><button class="subtle">Open case</button></form>
       <div class="page-head row between"><div><div class="eyebrow">YOUR MESSAGES</div><h1>Inbox</h1><p class="muted">Cases addressed to you, including CC notifications.</p></div><button class="primary" data-case-compose>+ Drop cases</button></div>
       <div class="case-mailbox panel"><div class="case-toolbar"><h2>Received cases</h2><button class="subtle" data-page="quotes">Quote inquiries</button><button class="subtle" id="case-inbox-refresh">Refresh</button></div><div id="case-inbox" aria-live="polite"></div><div class="pager"><button class="subtle" id="case-inbox-prev">← Previous</button><span id="case-inbox-page-number" class="muted small"></span><button class="subtle" id="case-inbox-next">Next →</button></div></div>
     </section>
     <section id="page-case-report" class="case-page" hidden>
+      <form class="case-lookup panel" data-case-lookup><label>Unique ID<input name="case_id" placeholder="Paste a case ID from Excel" required maxlength="36"></label><button class="subtle">Open case</button></form>
       <div class="page-head"><div class="eyebrow">ADMINISTRATOR REPORT</div><h1>Violation report</h1><p class="muted">Compare submissions and review employee violations by violation date.</p></div>
       <form id="case-report-filter" class="case-report-filters panel"><label>From<input id="case-report-start" type="date" required></label><label>Through<input id="case-report-end" type="date" required></label><button class="primary">View report</button><button type="button" id="case-report-excel" class="subtle">Download Excel</button></form>
       <div id="case-report-summary" class="case-report-summary" aria-live="polite"></div>
       <div class="panel case-ranking-panel"><h2>Most cases submitted</h2><div id="case-ranking"></div></div>
+      <div class="panel case-ranking-panel"><h2>Employee summary</h2><p class="muted small">Approved cases only. Each employee counts once per violation date for each case type. Username is the employee NTID.</p><p class="muted small">Excel calculates rejection deductions: 3–5 days Rs 1,000; 6–8 days Rs 2,000; 9+ days Rs 1,000 + 10% of approved rejection commission. Enter that commission in the yellow Employee summary cells. Theft is Rs 2,500 per approved day.</p><div id="case-employee-summary"></div></div>
       <div class="panel case-mailbox"><div class="case-toolbar"><h2>Violation details</h2><span class="muted small">Dates are inclusive · All approval statuses</span></div><div id="case-report-table"></div><div class="pager"><button class="subtle" id="case-report-prev">← Previous</button><span id="case-report-page-number" class="muted small"></span><button class="subtle" id="case-report-next">Next →</button></div></div>
     </section>
     <section id="page-overview">
@@ -437,7 +441,9 @@ function enterWorkspace(user, freshLogin = false) {
   window.casesDashboard?.start();
   const requested=location.hash.slice(1)||(location.pathname==='/ai-workforce'?'workforce':'sales');
   const initial=['storehours','storehoursreport'].includes(requested)?'spreadsheet':requested;
-  showPage(canOpen(initial)?initial:['sales','spreadsheet','compliance','quota','callingtree','workforce','overview','quotes','users','settings'].find(canOpen));
+  const linkedCase=new URLSearchParams(location.search).has('case');
+  const casePage=linkedCase?['cases','inbox','case-report'].find(canOpen):null;
+  showPage(casePage||(canOpen(initial)?initial:['sales','spreadsheet','compliance','quota','callingtree','workforce','overview','quotes','users','settings'].find(canOpen))).then(()=>window.casesDashboard?.openLinkedCase());
 }
 async function showPage(name) {
   if (!currentUser || currentUser.rest_mode || currentUser.must_change_password) return;

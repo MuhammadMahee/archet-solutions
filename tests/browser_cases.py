@@ -104,7 +104,7 @@ def main():
                 owner.locator('.nav [data-page="case-report"]').click()
                 expect(owner.locator('#case-ranking')).to_contain_text('Member')
                 expect(owner.locator('#case-report-table')).to_contain_text('EXAMPLE-001')
-                assert owner.locator('#case-report-table th').all_text_contents()==['Date','User','Employee NTID','Employee Name','Case Type']
+                assert owner.locator('#case-report-table th').all_text_contents()==['Unique ID','Date','User','Employee NTID','Employee Name','Case Type','Status']
                 # Export reads the current date inputs even before View report is clicked.
                 previous=(cases.today()-timedelta(days=1)).isoformat()
                 owner.locator('#case-report-start').fill(previous)
@@ -119,7 +119,20 @@ def main():
                     owner.get_by_role('button',name='Download Excel',exact=True).click()
                 assert downloaded.value.suggested_filename==f'Case-Report-{day}-to-{day}.xlsx'
                 workbook=load_workbook(BytesIO(Path(downloaded.value.path()).read_bytes()))
-                assert workbook['Violation details']['C4'].value=='EXAMPLE-001'
+                assert workbook['Summary']['C4'].value=='EXAMPLE-001'
+                cid=workbook['Summary']['F4'].value
+                assert workbook['Summary']['G4'].value is True
+                assert workbook['Violation details']['A4'].value==cid
+                owner.locator('#page-case-report [name="case_id"]').fill(cid)
+                owner.locator('#page-case-report [data-case-lookup] button').click()
+                expect(owner.locator('#case-detail-content')).to_contain_text(cid)
+                expect(owner.locator('#case-detail-content')).to_contain_text('Please review the attached picture.')
+                owner.locator('[data-close="case-detail-dialog"]').click()
+                owner.goto(workbook['Summary']['H4'].hyperlink.target)
+                expect(owner.locator('#case-detail-dialog')).to_be_visible()
+                expect(owner.locator('#case-detail-content')).to_contain_text(cid)
+                owner.locator('[data-close="case-detail-dialog"]').click()
+                owner.locator('.nav [data-page="case-report"]').click()
                 expect(owner.locator('#case-report-excel')).to_be_enabled()
                 owner.screenshot(path=str(artifacts/'cases-admin-report.png'),full_page=True)
                 cc_context=browser.new_context();cc=cc_context.new_page();login(cc,'OtherAdmin','inbox')

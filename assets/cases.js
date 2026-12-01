@@ -48,7 +48,7 @@
     const rows=result.cases;
     more[name]=result.has_more;
     if(!rows.length)target.innerHTML='<div class="case-empty"><span aria-hidden="true">✉</span><h3>'+(inbox?'Your inbox is clear':'No cases here yet')+'</h3><p>'+(inbox?'Cases sent to you or copied to you will appear here.':'Select + Drop cases to draft your first case, or adjust the status filter.')+'</p></div>';
-    else target.innerHTML='<div class="table-wrap"><table class="case-list-table"><thead><tr><th>Case / employee</th><th>From</th><th>Violation date</th><th>Case type</th><th>Status</th>'+'<th>Actions</th>'+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.unread?'case-is-unread':'')+'"><td><button class="case-subject-button" data-case-open="'+r.id+'">'+(r.unread?'<span class="case-dot" aria-label="Unread"></span>':'')+esc(r.subject)+'</button><small>'+esc(r.employee_name)+' · '+esc(r.employee_ntid)+(r.attachment_count?' · '+r.attachment_count+' picture'+(r.attachment_count===1?'':'s'):'')+'</small>'+(r.store_name?'<small>'+esc(r.dealer)+' / '+esc(r.store_name)+'</small>':'')+'</td><td>'+esc(r.sender_name)+'</td><td>'+esc(dateText(r.violation_date))+'</td><td>'+esc(r.case_type)+'</td><td>'+badge(r.status)+'</td>'+'<td>'+actionButtons(r)+'</td>'+'</tr>').join('')+'</tbody></table></div>';
+    else target.innerHTML='<div class="table-wrap"><table class="case-list-table"><thead><tr><th>Case / employee</th><th>From</th><th>Violation date</th><th>Case type</th><th>Status</th>'+'<th>Actions</th>'+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.unread?'case-is-unread':'')+'"><td><button class="case-subject-button" data-case-open="'+r.id+'">'+(r.unread?'<span class="case-dot" aria-label="Unread"></span>':'')+esc(r.subject)+'</button><small class="case-unique-id">Unique ID: '+esc(r.id)+'</small><small>'+esc(r.employee_name)+' · '+esc(r.employee_ntid)+(r.attachment_count?' · '+r.attachment_count+' picture'+(r.attachment_count===1?'':'s'):'')+'</small>'+(r.store_name?'<small>'+esc(r.dealer)+' / '+esc(r.store_name)+'</small>':'')+'</td><td>'+esc(r.sender_name)+'</td><td>'+esc(dateText(r.violation_date))+'</td><td>'+esc(r.case_type)+'</td><td>'+badge(r.status)+'</td>'+'<td>'+actionButtons(r)+'</td>'+'</tr>').join('')+'</tbody></table></div>';
     pager(name,inbox?'inbox-':'');
   }
   async function loadReport() {
@@ -62,7 +62,8 @@
     const approved=result.ranking.reduce((sum,r)=>sum+Number(r.approved),0);
     el('report-summary').innerHTML=[['Cases submitted',result.total],['Submitting users',result.ranking.length],['Approved',approved]].map(([label,value])=>'<div class="panel"><span>'+label+'</span><strong>'+value+'</strong></div>').join('');
     el('ranking').innerHTML=result.ranking.length?'<ol class="case-ranking">'+result.ranking.map(r=>'<li><span><strong>'+esc(r.user_name)+'</strong><small>'+esc(r.username)+' · '+r.approved+' approved · '+r.pending+' pending · '+r.not_approved+' not approved</small></span><b>'+r.submitted+'<small>submitted</small></b></li>').join('')+'</ol>':'<p class="muted">No submissions in this date range.</p>';
-    el('report-table').innerHTML='<div class="table-wrap"><table><thead><tr><th>Date</th><th>User</th><th>Employee NTID</th><th>Employee Name</th><th>Case Type</th></tr></thead><tbody>'+result.rows.map(r=>'<tr><td><button class="case-subject-button" data-case-open="'+r.id+'">'+esc(dateText(r.date))+'</button></td><td>'+esc(r.user)+'</td><td>'+esc(r.employee_ntid)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.case_type)+'</td></tr>').join('')+'</tbody></table></div>'+(!result.rows.length?'<div class="empty">No cases in this date range.</div>':'');
+    el('report-table').innerHTML='<div class="table-wrap"><table><thead><tr><th>Unique ID</th><th>Date</th><th>User</th><th>Employee NTID</th><th>Employee Name</th><th>Case Type</th><th>Status</th></tr></thead><tbody>'+result.rows.map(r=>'<tr><td><button class="case-subject-button" data-case-open="'+r.id+'">'+esc(r.id)+'</button></td><td>'+esc(dateText(r.date))+'</td><td>'+esc(r.user)+'</td><td>'+esc(r.employee_ntid)+'</td><td>'+esc(r.employee_name)+'</td><td>'+esc(r.case_type)+'</td><td>'+badge(r.status)+'</td></tr>').join('')+'</tbody></table></div>'+(!result.rows.length?'<div class="empty">No cases in this date range.</div>':'');
+    el('employee-summary').innerHTML='<div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Rejections</th><th>Theft</th><th>Theft deduction (Rs)</th></tr></thead><tbody>'+result.employee_summary.map(r=>'<tr><td>'+esc(r.username)+'</td><td>'+esc(r.name)+'</td><td>'+r.rejections+'</td><td>'+r.theft+'</td><td>'+(r.theft*2500).toLocaleString()+'</td></tr>').join('')+'</tbody></table></div>'+(!result.employee_summary.length?'<p class="muted">No rejection or theft cases in this date range.</p>':'');
     more['case-report']=result.has_more;pager('case-report','report-');
   }
   async function load(name) {
@@ -158,7 +159,7 @@
       detail=data.case;
       el('detail-subject').textContent=detail.subject;el('detail-error').textContent='';
       const recipients=kind=>data.recipients.filter(r=>r.kind===kind).map(r=>r.recipient_name).join(', ')||'—';
-      const fields=[['From',detail.sender_name],['To',recipients('to')],['CC',recipients('cc')],['Sent',new Date(detail.submitted_at).toLocaleString()],['Violation date',dateText(detail.violation_date)],['Employee',detail.employee_name+' · '+detail.employee_ntid],['Case type',detail.case_type],['Dealer',detail.dealer||'Not specified'],['Store Name',detail.store_name||'Not specified']];
+      const fields=[['Unique ID',detail.id],['From',detail.sender_name],['To',recipients('to')],['CC',recipients('cc')],['Sent',new Date(detail.submitted_at).toLocaleString()],['Violation date',dateText(detail.violation_date)],['Employee',detail.employee_name+' · '+detail.employee_ntid],['Case type',detail.case_type],['Dealer',detail.dealer||'Not specified'],['Store Name',detail.store_name||'Not specified']];
       el('detail-content').innerHTML='<div class="case-detail-status">'+badge(detail.status)+'</div><dl class="case-details">'+fields.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl><div class="case-message-body">'+esc(detail.body)+'</div>'+(data.attachments.length?'<h3>Pictures</h3><div class="case-photos">'+data.attachments.map(a=>{const url='/api/internal/cases/'+id+'/attachments/'+a.id;return '<a href="'+url+'?download=1"><img loading="lazy" src="'+url+'" alt="'+esc(a.filename)+'"><span>'+esc(a.filename)+'</span></a>';}).join('')+'</div>':'')+actionButtons(detail)+(data.reviews.length?'<div class="case-review-history"><h3>Review history</h3>'+data.reviews.map(r=>'<p>'+esc(r.reviewer)+' · '+esc(statusText(r.status))+' · '+esc(new Date(r.reviewed_at).toLocaleString())+'</p>').join('')+'</div>':'');
       if(data.edits?.length) {
         const labels={dealer:'Dealer',store_id:'Store',store_name:'Store Name',to:'To',cc:'CC',sender:'Sender',pictures:'Pictures',violation_date:'Violation date',employee_ntid:'Employee NTID',employee_name:'Employee name',case_type:'Case type',subject:'Subject',body:'Body'};
@@ -267,6 +268,23 @@
     }catch(err){if(version===epoch){if(el('detail-dialog').open)el('detail-error').textContent=err.message;else error(err);}}
     finally{button.disabled=false;}
   }
+  async function openLinkedCase() {
+    if(!currentUser||currentUser.rest_mode||currentUser.must_change_password)return;
+    const url=new URL(location.href),id=url.searchParams.get('case');
+    if(!id)return;
+    url.searchParams.delete('case');history.replaceState(null,'',url);
+    await lookupCase(id);
+  }
+  async function lookupCase(value) {
+    const id=value.trim();
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      error(new Error('Paste the complete Unique ID from the case or Excel report.'));return;
+    }
+    await openCase(id);
+  }
+  document.querySelectorAll('[data-case-lookup]').forEach(form=>form.onsubmit=event=>{
+    event.preventDefault();lookupCase(form.elements.case_id.value);
+  });
   document.addEventListener('click',event=>{
     if(event.target.closest('[data-case-compose]'))compose();
     const open=event.target.closest('[data-case-open]');if(open)openCase(open.dataset.caseOpen);
@@ -316,11 +334,12 @@
     draftId=null;detail=null;directory=[];locations=[];editLocations=[];selected={to:[],cc:[]};pictures=[];sending=false;
     ['dealer','store','edit-dealer','edit-store'].forEach(name=>el(name).replaceChildren());
     Object.keys(offsets).forEach(key=>offsets[key]=0);
-    ['history','inbox','report-summary','ranking','report-table','detail-content','detail-subject','to-chips','cc-chips','draft-pictures'].forEach(name=>el(name).replaceChildren());
+    ['history','inbox','report-summary','ranking','employee-summary','report-table','detail-content','detail-subject','to-chips','cc-chips','draft-pictures'].forEach(name=>el(name).replaceChildren());
+    document.querySelectorAll('[data-case-lookup]').forEach(form=>form.reset());
     el('compose-form').reset();el('report-filter').reset();el('compose-error').textContent='';el('detail-error').textContent='';
     el('report-excel').disabled=false;el('report-excel').textContent='Download Excel';
     el('to').replaceChildren();el('cc').replaceChildren();el('unread').hidden=true;el('unread').textContent='';el('send').disabled=false;el('send').textContent='Send case →';
     el('compose-dialog').close();el('detail-dialog').close();
   }
-  window.casesDashboard={load,start,clear};
+  window.casesDashboard={load,start,clear,openLinkedCase};
 })();

@@ -6,12 +6,14 @@ from io import BytesIO
 import os
 from pathlib import Path
 from uuid import uuid4
+from threading import RLock
 
 from PIL import Image
 from openpyxl import load_workbook
 import psycopg
 from psycopg.rows import dict_row
 import pytest
+from zipfile import ZipFile
 
 from api import cases, index
 from api.portal import PortalError
@@ -29,6 +31,120 @@ def payload(to=None, cc=None, **changes):
 def picture():
     image=Image.new('RGB',(20,20),'red');data=BytesIO();image.save(data,format='PNG')
     return {'filename':'evidence.png','content':base64.b64encode(data.getvalue()).decode()}
+
+
+def test_workbook_checkbox_id_links_formulas_and_literal_text():
+    rows = [dict(id=str(uuid4()), date='2026-11-01', user='=Literal sender', employee_ntid='00123',
+                 employee_name='=Employee\x01', case_type='Rejections', status=status,
+                 subject='=Subject', body='=Scenario\nFull details', dealer='Test', store_id='1',
+                 store_name='Store', to_recipients='Owner', cc_recipients='Admin',
+                 submitted_at='2026-11-01T12:00:00+00:00')
+            for status in ('approved', 'approved', 'pending', 'not_approved')]
+    rows.append({**rows[0], 'id': str(uuid4()), 'case_type': 'Theft'})
+    data = dict(start='2026-11-01', end='2026-11-01', rows=rows, ranking=[],
+                employee_summary=[dict(username='00123', name='=Employee', rejections=1, theft=1)])
+    output = cases.report_workbook(data, 'https://portal.example/internal')
+    book = load_workbook(output)
+    summary, details = book['Summary'], book['Violation details']
+    assert book.sheetnames == ['Summary', 'Violation details', 'Submission rankings', 'Employee summary']
+    assert [summary.cell(4, n).data_type for n in (2, 3, 4)] == ['s', 's', 's']
+    assert summary['D4'].value == '=Employee'
+    assert summary['G4'].value is True and summary['G6'].value is False
+    assert summary['F4'].value == details['A4'].value == rows[0]['id']
+    assert summary['H4'].hyperlink.target == 'https://portal.example/internal?case=' + rows[0]['id']
+    assert summary['H4'].hyperlink.location == 'cases'
+    assert details['I4'].value == '=Scenario\nFull details' and details['I4'].data_type == 's'
+    assert 'MATCH(A4,Summary!$F$4:$F$8,0)' in details['B4'].value
+    assert 'COUNTIFS' in summary['J4'].value
+    assert summary.column_dimensions['J'].hidden
+    rule = details.conditional_formatting[next(iter(details.conditional_formatting))][0]
+    assert rule.formula == ['$B4="Approved"'] and rule.dxf.fill.bgColor.rgb == 'FFDFF5E9'
+    cached = load_workbook(output, data_only=True)
+    assert [cached['Violation details'].cell(n, 2).value for n in range(4, 8)] == ['Approved', 'Approved', 'Pending', 'Not Approved']
+    assert cached['Summary']['J4'].value == cached['Summary']['J5'].value == 0.5
+    assert cached['Summary']['J6'].value == cached['Summary']['J7'].value == 0
+    assert cached['Employee summary']['C4'].value == 1
+    assert cached['Employee summary']['D4'].value == 1
+    assert cached['Employee summary']['E4'].value == 2500
+    assert cached['Employee summary']['G4'].value == 0
+    assert cached['Employee summary']['H4'].value == 2500
+    with ZipFile(output) as archive:
+        assert 'xl/featurePropertyBag/featurePropertyBag.xml' in archive.namelist()
+        assert b'Checkbox' in archive.read('xl/featurePropertyBag/featurePropertyBag.xml')
+
+
+@pytest.mark.parametrize('days,expected', [
+    (0, 0), (1, 0), (2, 0), (3, 1000), (4, 1000), (5, 1000),
+    (6, 2000), (7, 2000), (8, 2000), (9, 'Enter commission'),
+    (10, 'Enter commission'), (12, 'Enter commission'), (15, 'Enter commission'),
+])
+def test_report_rejection_penalty_thresholds_and_commission_input(days, expected):
+    rows = [dict(id=str(uuid4()), date=f'2026-11-{day + 1:02d}', user='Reviewer',
+                 employee_ntid='EMP1', employee_name='Employee', case_type='Rejections',
+                 status='approved', subject='Rejection', body='Scenario', dealer='Test',
+                 store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
+                 submitted_at='2026-11-30T12:00:00+00:00') for day in range(days)]
+    # A pending rejection and duplicate approved thefts do not inflate approved day counts.
+    example = rows[0] if rows else dict(id=str(uuid4()), date='2026-11-01', user='Reviewer',
+        employee_ntid='EMP1', employee_name='Employee', subject='Case', body='Scenario',
+        dealer='Test', store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
+        submitted_at='2026-11-30T12:00:00+00:00')
+    rows.extend([{**example, 'id': str(uuid4()), 'case_type': kind, 'status': status}
+                 for kind, status in [('Rejections', 'pending'), ('Theft', 'approved'), ('Theft', 'approved')]])
+    output = cases.report_workbook(dict(start='2026-11-01', end='2026-11-30', rows=rows,
+        ranking=[], employee_summary=[dict(username='EMP1', name='Employee', rejections=days, theft=1)]),
+        'https://portal.example/internal')
+    cached = load_workbook(output, data_only=True)['Employee summary']
+    assert cached['C4'].value == days
+    assert cached['D4'].value == 1
+    assert cached['E4'].value == 2500
+    assert cached['F4'].value is None
+    assert cached['G4'].value == expected
+    assert cached['H4'].value == (expected + 2500 if isinstance(expected, int) else expected)
+    sheet = load_workbook(output)['Employee summary']
+    assert sheet['G4'].value == '=IF(C4<9,INT(C4/3)*1000,IF(AND(ISNUMBER(F4),F4>=0),ROUND(1000+F4*10%,2),"Enter commission"))'
+    assert sheet['H4'].value == '=IF(ISNUMBER(G4),E4+G4,"Enter commission")'
+    assert sheet['F4'].fill.fgColor.rgb == 'FFFFF2CC'
+    assert 'approved Rejections' in sheet['F4'].comment.text
+    validation = sheet.data_validations.dataValidation[0]
+    assert str(validation.sqref) == 'F4'
+    assert validation.type == 'decimal' and validation.operator == 'greaterThanOrEqual'
+    # OOXML omits the default stop style; Excel still rejects invalid input.
+    assert validation.formula1 == '0' and validation.errorStyle in (None, 'stop')
+    assert validation.showErrorMessage
+    assert sheet.auto_filter.ref == 'A3:H4'
+
+
+def test_employee_summary_approved_distinct_days_across_senders_and_pages(client,store,case_db):
+    end = cases.today(); start = end - timedelta(days=1)
+    rows = []
+    # A duplicate on every row must still count as a single rejection day, even beyond page one.
+    for n in range(55):
+        rows.append((store.member['id'] if n % 2 else store.owner['id'], str(uuid4()), start,
+                     '00123', 'Same Employee', 'Rejections', 'approved', None))
+    rows.extend((store.member['id'], str(uuid4()), day, ntid, name, kind, status, deleted)
+                for day, ntid, name, kind, status, deleted in (
+                    (end, '00123', 'Same Employee', 'Rejections', 'approved', None),
+                    (end, '00123', 'Same Employee', 'Theft', 'approved', None),
+                    (end, '00123', 'Same Employee', 'Theft', 'approved', None),
+                    (start, '00123', 'Same Employee', 'Theft', 'pending', None),
+                    (start, '00123', 'Same Employee', 'Theft', 'not_approved', None),
+                    (start, '00123', 'Same Employee', 'Theft', 'approved', end),
+                    (start-timedelta(days=1), '00123', 'Same Employee', 'Rejections', 'approved', None),
+                    (end, 'OTHER', 'Same Employee', 'Rejections', 'approved', None)))
+    with case_db.cursor() as cur:
+        cur.executemany('''insert into public.violation_cases(submitted_by,request_id,violation_date,
+            employee_ntid,employee_name,case_type,status,deleted_at,sender_name,subject,body)
+            values(%s,%s,%s,%s,%s,%s,%s,%s,'Sender','Subject','Scenario')''', rows)
+    login(client)
+    report = client.get(f'/api/internal/cases/report?start={start}&end={end}').json
+    assert len(report['rows']) == 50 and report['has_more']
+    assert {r['username']: (r['rejections'], r['theft']) for r in report['employee_summary']} == {'00123': (2, 1), 'OTHER': (1, 0)}
+    exported = client.get(f'/api/internal/cases/report/export?start={start}&end={end}')
+    assert exported.status_code == 200
+    book = load_workbook(BytesIO(exported.data), data_only=True)
+    assert book['Employee summary']['C4'].value == 2
+    assert book['Employee summary']['D4'].value == 1
 
 
 @pytest.mark.parametrize('field,value',[
@@ -106,7 +222,7 @@ def test_report_export_all_filtered_rows_and_safe_excel(client,store,case_db):
     assert f'Case-Report-{start}-to-{end}.xlsx' in response.headers['Content-Disposition']
     assert response.headers['Cache-Control']=='no-store'
     book=load_workbook(BytesIO(response.data))
-    sheet=book['Violation details']
+    sheet=book['Summary']
     assert sheet.max_row==58
     assert {row[0].value.date() for row in list(sheet)[3:]}=={start,end}
     assert sheet['C4'].value=='00123' and sheet['C4'].data_type=='s'
@@ -152,9 +268,12 @@ def case_db(monkeypatch,store):
         def __exit__(self,*args):self.raw.close()
         def executemany(self,sql,params):return self.raw.executemany(sql.replace('public.','pg_temp.'),params)
 
+    connection_lock = RLock()
+
     class DB:
-        def __enter__(self):return self
-        def __exit__(self,*args):pass
+        # Browser requests share this one temporary-table connection. Keep transactions separate.
+        def __enter__(self):connection_lock.acquire();return self
+        def __exit__(self,*args):connection_lock.release()
         def execute(self,sql,params=None):return conn.execute(sql.replace('public.','pg_temp.'),params)
         def transaction(self):return conn.transaction()
         def cursor(self):return Cursor()
