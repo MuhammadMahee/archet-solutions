@@ -72,13 +72,13 @@ def report_workbook(data, portal_url):
         return result
 
     summary = sheet('Summary',
-        ['Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type', 'Unique ID', 'Approved', 'Portal link', 'Portal status', 'Rejection day share', 'Theft day share'],
-        [15, 28, 24, 32, 40, 40, 14, 22, 18, 20, 20],
+        ['Date', 'Sender', 'Employee NTID', 'Employee Name', 'Case Type', 'Unique ID', 'Approved', 'Portal link', 'Portal status', 'Rejection day share', 'Theft day share', 'Filled by'],
+        [15, 28, 24, 32, 40, 40, 14, 22, 18, 20, 20, 28],
         'Check Approved to update Violation details. Workbook changes do not update the portal. Older Excel: use TRUE/FALSE.')
     details = sheet('Violation details',
-        ['Unique ID', 'Approved', 'Date', 'User', 'Employee NTID', 'Employee Name', 'Case Type',
-         'Subject', 'Scenario', 'Dealer', 'Store ID', 'Store Name', 'To', 'CC', 'Submitted at', 'Portal status', 'Portal link'],
-        [40, 18, 15, 28, 24, 32, 40, 40, 80, 22, 20, 28, 35, 35, 28, 18, 22],
+        ['Unique ID', 'Approved', 'Date', 'Sender', 'Employee NTID', 'Employee Name', 'Case Type',
+         'Subject', 'Scenario', 'Dealer', 'Store ID', 'Store Name', 'To', 'CC', 'Submitted at', 'Portal status', 'Portal link', 'Filled by'],
+        [40, 18, 15, 28, 24, 32, 40, 40, 80, 22, 20, 28, 35, 35, 28, 18, 22, 28],
         'Approval follows the matching Unique ID on Summary. Open the portal link for pictures and review/edit history.')
     rankings = sheet('Submission rankings',
         ['User', 'Username', 'Submitted', 'Approved', 'Pending', 'Not Approved'], [28, 24, 16, 16, 16, 18],
@@ -117,6 +117,7 @@ def report_workbook(data, portal_url):
         summary.write_datetime(number, 0, date.fromisoformat(row['date']), date_format)
         summary.insert_checkbox(number, 6, approved)
         summary.write_url(number, 7, url, string='View case in portal')
+        summary.write_string(number, 11, ILLEGAL_CHARACTERS_RE.sub('', row['filled_by']))
         write_row(details, number, [row['id'], None, None, row['user'], row['employee_ntid'],
             row['employee_name'], row['case_type'], row['subject'], row['body'], row['dealer'],
             row['store_id'], row['store_name'], row['to_recipients'], row['cc_recipients'],
@@ -135,10 +136,11 @@ def report_workbook(data, portal_url):
                    f'"Approved",IF(P{excel_row}="Not Approved","Not Approved","Pending")),"ID not found")')
         details.write_formula(number, 1, formula, None, portal_status)
         details.write_url(number, 16, url, string='View case in portal')
+        details.write_string(number, 17, ILLEGAL_CHARACTERS_RE.sub('', row['filled_by']))
         details.set_row(number, 75)
     if data['rows']:
-        summary.conditional_format(3, 0, last - 1, 8, {'type': 'formula', 'criteria': '=$G4=TRUE', 'format': green})
-        details.conditional_format(3, 0, last - 1, 16, {'type': 'formula', 'criteria': '=$B4="Approved"', 'format': green})
+        summary.conditional_format(3, 0, last - 1, 11, {'type': 'formula', 'criteria': '=$G4=TRUE', 'format': green})
+        details.conditional_format(3, 0, last - 1, 17, {'type': 'formula', 'criteria': '=$B4="Approved"', 'format': green})
     for number, row in enumerate(data['ranking'], 3):
         write_row(rankings, number, [row[key] for key in ('user_name', 'username', 'submitted', 'approved', 'pending', 'not_approved')])
     money = book.add_format({'num_format': '"Rs "#,##0.00'})
@@ -175,7 +177,7 @@ def report_workbook(data, portal_url):
     if data['employee_summary']:
         employees.conditional_format(3, 6, len(data['employee_summary']) + 2, 7,
             {'type': 'text', 'criteria': 'containing', 'value': 'Enter commission', 'format': missing_commission})
-    for target, count, columns in ((summary, len(data['rows']), 9), (details, len(data['rows']), 17),
+    for target, count, columns in ((summary, len(data['rows']), 12), (details, len(data['rows']), 18),
                                    (rankings, len(data['ranking']), 6), (employees, len(data['employee_summary']), 8)):
         target.autofilter(2, 0, count + 2, columns - 1)
     book.close()
@@ -287,7 +289,9 @@ def can_edit(row):
 
 def visible_case(conn, case_id, lock=False):
     uid = g.portal_user['id']
-    row = conn.execute('''select c.* from public.violation_cases c where c.id=%s and c.deleted_at is null
+    row = conn.execute('''select c.*,coalesce(nullif(trim(u.display_name),''),u.username) as filled_by
+        from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
+        where c.id=%s and c.deleted_at is null
         and (%s or coalesce(c.sender_id,c.submitted_by)=%s or exists(select 1 from public.case_recipients r
         where r.case_id=c.id and r.user_id=%s))''' + (' for update of c' if lock else ''),
         (valid_id(case_id), g.portal_user['role'] == 'admin', uid, uid)).fetchone()
@@ -321,7 +325,9 @@ def report_data(start, end, offset=0, *, export=False):
             coalesce((select string_agg(r.recipient_name, ', ' order by r.recipient_name,r.user_id)
                 from public.case_recipients r where r.case_id=c.id and r.kind='cc'),'') as cc_recipients''' if export else ''
         rows = conn.execute(f'''select c.id,c.violation_date as date,c.sender_name as "user",
-            c.employee_ntid,c.employee_name,c.case_type,c.status {extra} from public.violation_cases c
+            c.employee_ntid,c.employee_name,c.case_type,c.status,
+            coalesce(nullif(trim(u.display_name),''),u.username) as filled_by {extra}
+            from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
             where c.deleted_at is null and c.violation_date between %s and %s
             order by c.violation_date desc,c.submitted_at desc,c.id desc limit %s offset %s''',
             (start,end,None if export else PAGE_SIZE+1,0 if export else offset)).fetchall()

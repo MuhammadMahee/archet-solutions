@@ -34,7 +34,7 @@ def picture():
 
 
 def test_workbook_checkbox_id_links_formulas_and_literal_text():
-    rows = [dict(id=str(uuid4()), date='2026-11-01', user='=Literal sender', employee_ntid='00123',
+    rows = [dict(id=str(uuid4()), date='2026-11-01', user='=Literal sender', filled_by='=Original submitter', employee_ntid='00123',
                  employee_name='=Employee\x01', case_type='Rejections', status=status,
                  subject='=Subject', body='=Scenario\nFull details', dealer='Test', store_id='1',
                  store_name='Store', to_recipients='Owner', cc_recipients='Admin',
@@ -49,6 +49,9 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     assert book.sheetnames == ['Summary', 'Violation details', 'Submission rankings', 'Employee summary']
     assert [summary.cell(4, n).data_type for n in (2, 3, 4)] == ['s', 's', 's']
     assert summary['D4'].value == '=Employee'
+    assert summary['L3'].value == details['R3'].value == 'Filled by'
+    assert summary['L4'].value == details['R4'].value == '=Original submitter'
+    assert summary['L4'].data_type == details['R4'].data_type == 's'
     assert summary['G4'].value is True and summary['G6'].value is False
     assert summary['F4'].value == details['A4'].value == rows[0]['id']
     assert summary['H4'].hyperlink.target == 'https://portal.example/internal?case=' + rows[0]['id']
@@ -79,13 +82,13 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     (10, 'Enter commission'), (12, 'Enter commission'), (15, 'Enter commission'),
 ])
 def test_report_rejection_penalty_thresholds_and_commission_input(days, expected):
-    rows = [dict(id=str(uuid4()), date=f'2026-11-{day + 1:02d}', user='Reviewer',
+    rows = [dict(id=str(uuid4()), date=f'2026-11-{day + 1:02d}', user='Reviewer', filled_by='Original submitter',
                  employee_ntid='EMP1', employee_name='Employee', case_type='Rejections',
                  status='approved', subject='Rejection', body='Scenario', dealer='Test',
                  store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
                  submitted_at='2026-11-30T12:00:00+00:00') for day in range(days)]
     # A pending rejection and duplicate approved thefts do not inflate approved day counts.
-    example = rows[0] if rows else dict(id=str(uuid4()), date='2026-11-01', user='Reviewer',
+    example = rows[0] if rows else dict(id=str(uuid4()), date='2026-11-01', user='Reviewer', filled_by='Original submitter',
         employee_ntid='EMP1', employee_name='Employee', subject='Case', body='Scenario',
         dealer='Test', store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
         submitted_at='2026-11-30T12:00:00+00:00')
@@ -502,6 +505,7 @@ def test_admin_changes_sender_details_pictures_and_report_attribution(client,sto
     result=owner.get('/api/internal/cases/'+cid).json
     assert result['case']['sender_id']==outsider['id'] and result['case']['sender_name']=='Outsider'
     assert result['case']['submitted_by']==store.member['id'] # original creator remains immutable
+    assert result['case']['filled_by']=='Member'
     assert result['case']['status']=='pending' and result['case']['reviewed_by'] is None
     assert result['case']['case_type']=='Invoice error' and result['case']['employee_ntid']=='UPDATED-NTID'
     assert result['attachments']==[] and 'sender' in result['edits'][0]['changed_fields']
@@ -517,6 +521,11 @@ def test_admin_changes_sender_details_pictures_and_report_attribution(client,sto
     today=cases.today().isoformat()
     report=owner.get('/api/internal/cases/report?start='+today+'&end='+today).json
     assert report['ranking'][0]['user_name']=='Outsider' and report['rows'][0]['user']=='Outsider'
+    assert report['rows'][0]['filled_by']=='Member'
+    exported=owner.get('/api/internal/cases/report/export?start='+today+'&end='+today)
+    book=load_workbook(BytesIO(exported.data),data_only=True)
+    assert book['Summary']['L4'].value == book['Violation details']['R4'].value == 'Member'
+    assert book['Summary']['B4'].value == 'Outsider'
     invalid=write(owner,'cases/'+cid,{'revision':4,'sender_id':str(uuid4())},'PATCH')
     assert invalid.status_code==400
     assert write(owner,'cases/'+cid,{'revision':4,'remove_attachments':[str(uuid4())]},'PATCH').status_code==400

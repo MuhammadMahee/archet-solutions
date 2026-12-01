@@ -104,7 +104,7 @@ def main():
                 owner.locator('.nav [data-page="case-report"]').click()
                 expect(owner.locator('#case-ranking')).to_contain_text('Member')
                 expect(owner.locator('#case-report-table')).to_contain_text('EXAMPLE-001')
-                assert owner.locator('#case-report-table th').all_text_contents()==['Unique ID','Date','User','Employee NTID','Employee Name','Case Type','Status']
+                assert owner.locator('#case-report-table th').all_text_contents()==['Unique ID','Date','Sender','Filled by','Employee NTID','Employee Name','Case Type','Status']
                 # Export reads the current date inputs even before View report is clicked.
                 previous=(cases.today()-timedelta(days=1)).isoformat()
                 owner.locator('#case-report-start').fill(previous)
@@ -120,6 +120,7 @@ def main():
                 assert downloaded.value.suggested_filename==f'Case-Report-{day}-to-{day}.xlsx'
                 workbook=load_workbook(BytesIO(Path(downloaded.value.path()).read_bytes()))
                 assert workbook['Summary']['C4'].value=='EXAMPLE-001'
+                assert workbook['Summary']['L4'].value == workbook['Violation details']['R4'].value == 'Member'
                 cid=workbook['Summary']['F4'].value
                 assert workbook['Summary']['G4'].value is True
                 assert workbook['Violation details']['A4'].value==cid
