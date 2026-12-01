@@ -34,7 +34,7 @@ def picture():
 
 
 def test_workbook_checkbox_id_links_formulas_and_literal_text():
-    rows = [dict(id=str(uuid4()), date='2026-11-01', user='=Literal sender', filled_by='=Original submitter', employee_ntid='00123',
+    rows = [dict(id=str(uuid4()), date='2026-11-01', user='=Literal sender', filled_by='=Original submitter', filled_by_id='submitter-1', employee_ntid='00123',
                  employee_name='=Employee\x01', case_type='Rejections', status=status,
                  subject='=Subject', body='=Scenario\nFull details', dealer='Test', store_id='1',
                  store_name='Store', to_recipients='Owner', cc_recipients='Admin',
@@ -46,7 +46,7 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     output = cases.report_workbook(data, 'https://portal.example/internal')
     book = load_workbook(output)
     summary, details = book['Summary'], book['Violation details']
-    assert book.sheetnames == ['Summary', 'Violation details', 'Submission rankings', 'Employee summary']
+    assert book.sheetnames == ['Summary', 'Violation details', 'Employee Commission', 'Employee summary']
     assert [summary.cell(4, n).data_type for n in (2, 3, 4)] == ['s', 's', 's']
     assert summary['D4'].value == '=Employee'
     assert summary['L3'].value == details['R3'].value == 'Filled by'
@@ -69,28 +69,38 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     assert cached['Employee summary']['C4'].value == 1
     assert cached['Employee summary']['D4'].value == 1
     assert cached['Employee summary']['E4'].value == 2500
-    assert cached['Employee summary']['G4'].value == 0
-    assert cached['Employee summary']['H4'].value == 2500
-    assert book['Employee summary']['I4'].value == '=Original submitter'
-    assert book['Employee summary']['I4'].data_type == 's'
+    assert cached['Employee summary']['F4'].value == 1000
+    assert cached['Employee summary']['G4'].value == 3500
+    assert book['Employee summary']['H4'].value == '=Original submitter'
+    assert book['Employee summary']['H4'].data_type == 's'
+    assert cached['Employee Commission']['B4'].value == 1000
+    assert cached['Employee Commission']['C4'].value == 2500
+    assert cached['Employee Commission']['D4'].value == 3500
+    assert book['Employee Commission']['A4'].data_type == 's'
+    assert 'SUMIFS' in summary['Q4'].value
+    assert 'QUOTIENT' in summary['O4'].value
+    assert summary.auto_filter.ref == 'A3:R8'
+    assert '>=3,1100,1000' in summary['O4'].value
+    assert 'COUNTIFS' in summary['N4'].value
+    assert 'Summary!$M$4:$M$8' in book['Employee Commission']['B4'].value
     with ZipFile(output) as archive:
         assert 'xl/featurePropertyBag/featurePropertyBag.xml' in archive.namelist()
         assert b'Checkbox' in archive.read('xl/featurePropertyBag/featurePropertyBag.xml')
 
 
 @pytest.mark.parametrize('days,expected', [
-    (0, 0), (1, 0), (2, 0), (3, 1000), (4, 1000), (5, 1000),
-    (6, 2000), (7, 2000), (8, 2000), (9, 'Enter commission'),
-    (10, 'Enter commission'), (12, 'Enter commission'), (15, 'Enter commission'),
+    (0, 0), (1, 1000), (2, 2000), (3, 3300), (4, 4400), (5, 5500),
+    (6, 6600), (7, 7700), (8, 8800), (9, 9900), (10, 11000), (12, 13200), (15, 16500),
 ])
-def test_report_rejection_penalty_thresholds_and_commission_input(days, expected):
-    rows = [dict(id=str(uuid4()), date=f'2026-11-{day + 1:02d}', user='Reviewer', filled_by='Original submitter',
+
+def test_report_rejection_commission_thresholds(days, expected):
+    rows = [dict(id=str(uuid4()), date=f'2026-11-{day + 1:02d}', user='Reviewer', filled_by='Original submitter', filled_by_id='submitter-1',
                  employee_ntid='EMP1', employee_name='Employee', case_type='Rejections',
                  status='approved', subject='Rejection', body='Scenario', dealer='Test',
                  store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
                  submitted_at='2026-11-30T12:00:00+00:00') for day in range(days)]
     # A pending rejection and duplicate approved thefts do not inflate approved day counts.
-    example = rows[0] if rows else dict(id=str(uuid4()), date='2026-11-01', user='Reviewer', filled_by='Original submitter',
+    example = rows[0] if rows else dict(id=str(uuid4()), date='2026-11-01', user='Reviewer', filled_by='Original submitter', filled_by_id='submitter-1',
         employee_ntid='EMP1', employee_name='Employee', subject='Case', body='Scenario',
         dealer='Test', store_id='1', store_name='Store', to_recipients='Owner', cc_recipients='',
         submitted_at='2026-11-30T12:00:00+00:00')
@@ -103,26 +113,68 @@ def test_report_rejection_penalty_thresholds_and_commission_input(days, expected
     assert cached['C4'].value == days
     assert cached['D4'].value == 1
     assert cached['E4'].value == 2500
-    assert cached['F4'].value is None
-    assert cached['G4'].value == expected
-    assert cached['H4'].value == (expected + 2500 if isinstance(expected, int) else expected)
+    assert cached['F4'].value == expected
+    assert cached['G4'].value == expected + 2500
     sheet = load_workbook(output)['Employee summary']
-    assert sheet['G4'].value == '=IF(C4<9,INT(C4/3)*1000,IF(AND(ISNUMBER(F4),F4>=0),ROUND(1000+F4*10%,2),"Enter commission"))'
-    assert sheet['H4'].value == '=IF(ISNUMBER(G4),E4+G4,"Enter commission")'
-    assert sheet['F4'].fill.fgColor.rgb == 'FFFFF2CC'
+    assert sheet['F4'].value == '=C4*IF(C4>=3,1100,1000)'
+    assert sheet['G4'].value == '=E4+F4'
     assert sheet['F4'].comment is None
     assert all(cell.value is None for cell in sheet[2])
-    assert sheet['I3'].value == 'Filled by'
-    assert sheet['I4'].value == 'Original submitter'
-    validation = sheet.data_validations.dataValidation[0]
-    assert str(validation.sqref) == 'F4'
-    assert validation.type == 'decimal' and validation.operator == 'greaterThanOrEqual'
-    # OOXML omits the default stop style; Excel still rejects invalid input.
-    assert validation.formula1 == '0' and validation.errorStyle in (None, 'stop')
-    assert validation.showErrorMessage
-    assert not validation.showInputMessage
-    assert validation.prompt is None
-    assert sheet.auto_filter.ref == 'A3:I4'
+    assert sheet['H3'].value == 'Filled by'
+    assert sheet['H4'].value == 'Original submitter'
+    assert not sheet.data_validations.dataValidation
+    assert sheet.auto_filter.ref == 'A3:H4'
+    commissions = load_workbook(output, data_only=True)['Employee Commission']
+    assert commissions['B4'].value == expected
+    assert commissions['C4'].value == 2500
+    assert commissions['D4'].value == expected + 2500
+
+
+
+@pytest.mark.parametrize('same_name', [False, True])
+def test_commission_splits_equally_between_people_not_duplicate_cases(same_name):
+    def case(day, uid='alice', kind='Rejections', status='approved'):
+        return dict(id=str(uuid4()), date=f'2026-11-{day:02d}', user='Reassigned sender',
+            filled_by_id=uid, filled_by='Same Name' if same_name else uid.title(),
+            employee_ntid='EMP1', employee_name='Employee', case_type=kind, status=status,
+            subject='Review', body='Scenario', dealer='Test', store_id='1', store_name='Store',
+            to_recipients='Owner', cc_recipients='', submitted_at='2026-11-30T12:00:00+00:00')
+    rows = [case(day) for day in range(1, 5)]
+    rows += [case(1), case(1), case(1, 'bob'), case(1, kind='Theft'), case(1, 'bob', 'Theft'),
+             case(5, 'bob', status='pending'), case(6, 'bob', status='not_approved')]
+    users, amounts = cases.case_commissions(rows)
+    people = {r['user_id']: r for r in users}
+    assert len(people) == 2
+    assert people['alice']['rejection_commission'] == 3850
+    assert people['bob']['rejection_commission'] == 550
+    assert people['alice']['theft_commission'] == people['bob']['theft_commission'] == 1250
+    assert sum(r['rejection_commission'] for r in users) == 4400
+    assert sum(r['total_commission'] for r in users) == 6900
+    # Three duplicate Alice forms still get the same total share as Bob's one form.
+    assert sum(amounts[rows[i]['id']][0] for i in (0, 4, 5)) == amounts[rows[6]['id']][0] == 550
+    output = cases.report_workbook(dict(start='2026-11-01', end='2026-11-30', rows=rows,
+        ranking=[], employee_summary=[dict(username='EMP1', name='Employee', filled_by='Alice, Bob', rejections=4, theft=1)]),
+        'https://portal.example/internal')
+    book = load_workbook(output, data_only=True)
+    assert book['Employee summary']['F4'].value == 4400
+    assert book['Employee summary']['G4'].value == 6900
+    assert book['Employee Commission']['B4'].value == 3850
+    assert book['Employee Commission']['B5'].value == 550
+    # Falling below three approved employee-days removes the bonus for both submitters.
+    rows[2]['status'] = rows[3]['status'] = 'pending'
+    people = {r['user_id']: r for r in cases.case_commissions(rows)[0]}
+    assert people['alice']['rejection_commission'] == 1500
+    assert people['bob']['rejection_commission'] == 500
+
+
+def test_commission_split_preserves_cents_with_three_submitters():
+    rows = [dict(id=str(uuid4()), date='2026-11-01', employee_ntid='EMP1',
+                 filled_by_id=uid, filled_by=uid, case_type='Theft', status='approved')
+            for uid in ('charlie', 'alice', 'bob', 'alice')]
+    users, _ = cases.case_commissions(rows)
+    assert {r['user_id']: r['theft_commission'] for r in users} == {
+        'alice': 833.34, 'bob': 833.33, 'charlie': 833.33}
+    assert sum(r['theft_commission'] for r in users) == 2500
 
 
 def test_employee_summary_approved_distinct_days_across_senders_and_pages(client,store,case_db):
@@ -156,7 +208,14 @@ def test_employee_summary_approved_distinct_days_across_senders_and_pages(client
     book = load_workbook(BytesIO(exported.data), data_only=True)
     assert book['Employee summary']['C4'].value == 2
     assert book['Employee summary']['D4'].value == 1
-    assert book['Employee summary']['I4'].value == 'Mahee, Member'
+    assert book['Employee summary']['H4'].value == 'Mahee, Member'
+    commissions = {r['user_name']: r for r in report['employee_commission']}
+    assert commissions['Mahee']['rejection_commission'] == 500
+    assert commissions['Member']['rejection_commission'] == 2500
+    assert commissions['Member']['theft_commission'] == 2500
+    assert sum(r['total_commission'] for r in commissions.values()) == 5500
+    assert book['Employee Commission']['B4'].value == 500
+    assert book['Employee Commission']['D5'].value == 5000
 
 
 @pytest.mark.parametrize('field,value',[
@@ -240,8 +299,9 @@ def test_report_export_all_filtered_rows_and_safe_excel(client,store,case_db):
     assert sheet['C4'].value=='00123' and sheet['C4'].data_type=='s'
     assert sheet['B4'].value=='=Literal sender' and sheet['B4'].data_type=='s'
     assert sheet['D4'].value=='=Literal employee' and sheet['D4'].data_type=='s'
-    assert book['Submission rankings']['C4'].value==55
-    assert sum(book['Submission rankings'].cell(4,col).value for col in (4,5,6))==55
+    assert book['Employee Commission']['A4'].value=='Member'
+    cached=load_workbook(BytesIO(response.data),data_only=True)
+    assert [cached['Employee Commission'].cell(4,col).value for col in (2,3,4)]==[0,0,0]
     empty=client.get(f'/api/internal/cases/report/export?start={end+timedelta(days=2)}&end={end+timedelta(days=2)}')
     assert empty.status_code==200
     empty_book=load_workbook(BytesIO(empty.data))
@@ -531,6 +591,8 @@ def test_admin_changes_sender_details_pictures_and_report_attribution(client,sto
     report=owner.get('/api/internal/cases/report?start='+today+'&end='+today).json
     assert report['ranking'][0]['user_name']=='Outsider' and report['rows'][0]['user']=='Outsider'
     assert report['rows'][0]['filled_by']=='Member'
+    assert report['employee_commission'][0]['user_id']==store.member['id']
+    assert report['employee_commission'][0]['user_name']=='Member'
     exported=owner.get('/api/internal/cases/report/export?start='+today+'&end='+today)
     book=load_workbook(BytesIO(exported.data),data_only=True)
     assert book['Summary']['L4'].value == book['Violation details']['R4'].value == 'Member'
