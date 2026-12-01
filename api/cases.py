@@ -54,7 +54,7 @@ def report_dates():
 
 
 def rejection_commission(days):
-    return days * (1100 if days >= 3 else 1000)
+    return (days // 3) * (1100 if days >= 9 else 1000)
 
 
 def case_commissions(rows):
@@ -80,9 +80,14 @@ def case_commissions(rows):
         key = (employee, row['date'], kind)
         rejection, theft = Fraction(0), Fraction(0)
         if row['status'] == 'approved' and kind in ('rejections', 'theft'):
-            rate = (1100 if len(rejection_days[employee]) >= 3 else 1000) if kind == 'rejections' else 2500
+            if kind == 'rejections':
+                approved_dates = sorted(rejection_days[employee])
+                day_cents, day_remainder = divmod(rejection_commission(len(approved_dates)) * 100, len(approved_dates))
+                day_cents += approved_dates.index(row['date']) < day_remainder
+            else:
+                day_cents = 250000
             submitters = sorted(days[key])
-            cents, remainder = divmod(rate * 100, len(submitters))
+            cents, remainder = divmod(day_cents, len(submitters))
             # Allocate any remaining cents consistently, so shares add up to one commission.
             cents += submitters.index(uid) < remainder
             amount = Fraction(cents, 100 * counts[(*key, uid)])
@@ -122,8 +127,8 @@ def report_workbook(data, portal_url):
         return result
 
     summary = sheet('Summary',
-        ['Date', 'Sender', 'Employee NTID', 'Employee Name', 'Case Type', 'Unique ID', 'Approved', 'Portal link', 'Portal status', 'Rejection day share', 'Theft day share', 'Filled by', 'Filled by ID', 'Submitter day share', 'Rejection commission share', 'Theft commission share', 'Distinct submitters', 'Submitter order'],
-        [15, 28, 24, 32, 40, 40, 14, 22, 18, 20, 20, 28, 40, 20, 20, 20, 20, 20],
+        ['Date', 'Sender', 'Employee NTID', 'Employee Name', 'Case Type', 'Unique ID', 'Approved', 'Portal link', 'Portal status', 'Rejection day share', 'Theft day share', 'Filled by', 'Filled by ID', 'Submitter day share', 'Rejection commission share', 'Theft commission share', 'Distinct submitters', 'Submitter order', 'Approved rejection days', 'Rejection day order', 'Rejection day cents'],
+        [15, 28, 24, 32, 40, 40, 14, 22, 18, 20, 20, 28, 40, 20, 20, 20, 20, 20, 20, 20, 20],
         'Check Approved to update Violation details. Workbook changes do not update the portal. Older Excel: use TRUE/FALSE.')
     details = sheet('Violation details',
         ['Unique ID', 'Approved', 'Date', 'Sender', 'Employee NTID', 'Employee Name', 'Case Type',
@@ -140,7 +145,7 @@ def report_workbook(data, portal_url):
         [24, 32, 24, 24, 24, 28, 28, 36], '')
     employees.set_row(2, 44)
     summary.set_column(9, 10, None, None, {'hidden': True})
-    summary.set_column(12, 17, None, None, {'hidden': True})
+    summary.set_column(12, 20, None, None, {'hidden': True})
 
     def write_row(target, row_number, values):
         target.write_row(row_number, 0, [ILLEGAL_CHARACTERS_RE.sub('', value) if isinstance(value, str) else value
@@ -154,10 +159,13 @@ def report_workbook(data, portal_url):
     for employee, day, kind, uid in submitter_counts:
         day_submitters[(employee, day, kind)].add(uid)
     day_counts = {}
+    rejection_dates = defaultdict(set)
     for row in data['rows']:
         if row['status'] == 'approved':
             key = (row['employee_ntid'].strip().upper(), row['date'], row['case_type'].strip().lower())
             day_counts[key] = day_counts.get(key, 0) + 1
+            if key[2] == 'rejections':
+                rejection_dates[key[0]].add(key[1])
     for number, row in enumerate(data['rows'], 3):
         approved = row['status'] == 'approved'
         portal_status = {'approved': 'Approved', 'pending': 'Pending', 'not_approved': 'Not Approved'}[row['status']]
@@ -199,14 +207,29 @@ def report_workbook(data, portal_url):
         summary.write_formula(number, 17,
             f'=IF(N{excel_row}>0,ROUND(SUMIFS($N$4:$N${last},{daily_criteria},$M$4:$M${last},"<"&M{excel_row}),0),0)',
             None, submitters.index(str(row['filled_by_id'])) if submitters else 0)
+        approved_dates = sorted(rejection_dates[username])
+        rejection_count = len(approved_dates)
+        day_order = sum(day < row['date'] for day in approved_dates)
+        day_cents = 0
+        if approved and kind == 'rejections':
+            day_cents, remainder = divmod(rejection_commission(rejection_count) * 100, rejection_count)
+            day_cents += day_order < remainder
+        summary.write_formula(number, 18,
+            f'=ROUND(SUMIF($C$4:$C${last},{criteria},$J$4:$J${last}),0)', None, rejection_count)
+        summary.write_formula(number, 19,
+            f'=ROUND(SUMIFS($J$4:$J${last},$C$4:$C${last},{criteria},$A$4:$A${last},"<"&A{excel_row}),0)',
+            None, day_order)
+        pool_cents = f'INT(S{excel_row}/3)*IF(S{excel_row}>=9,1100,1000)*100'
+        summary.write_formula(number, 20,
+            f'=IF(AND(G{excel_row},E{excel_row}="Rejections"),QUOTIENT({pool_cents},S{excel_row})+'
+            f'IF(T{excel_row}<MOD({pool_cents},S{excel_row}),1,0),0)', None, day_cents)
         for col, case_kind, amount in ((14, 'Rejections', commission_amounts[row['id']][0]),
                                       (15, 'Theft', commission_amounts[row['id']][1])):
-            rate = (f'IF(ROUND(SUMIF($C$4:$C${last},{criteria},$J$4:$J${last}),0)>=3,1100,1000)'
-                    if case_kind == 'Rejections' else '2500')
+            cents = f'U{excel_row}' if case_kind == 'Rejections' else '250000'
             summary.write_formula(number, col,
                 f'=IF(AND(G{excel_row},E{excel_row}="{case_kind}"),'
-                f'N{excel_row}*(QUOTIENT(({rate})*100,Q{excel_row})+'
-                f'IF(R{excel_row}<MOD(({rate})*100,Q{excel_row}),1,0))/100,0)', None, float(amount))
+                f'N{excel_row}*(QUOTIENT({cents},Q{excel_row})+'
+                f'IF(R{excel_row}<MOD({cents},Q{excel_row}),1,0))/100,0)', None, float(amount))
         formula = (f'=IFERROR(IF(INDEX(Summary!$G$4:$G${last},MATCH(A{excel_row},Summary!$F$4:$F${last},0)),'
                    f'"Approved",IF(P{excel_row}="Not Approved","Not Approved","Pending")),"ID not found")')
         details.write_formula(number, 1, formula, None, portal_status)
@@ -235,9 +258,9 @@ def report_workbook(data, portal_url):
         excel_row = number + 1
         rejection = rejection_commission(row['rejections'])
         employees.write_formula(number, 5,
-            f'=C{excel_row}*IF(C{excel_row}>=3,1100,1000)', money, rejection)
+            f'=INT(C{excel_row}/3)*IF(C{excel_row}>=9,1100,1000)', money, rejection)
         employees.write_formula(number, 6, f'=E{excel_row}+F{excel_row}', money, rejection + row['theft'] * 2500)
-    for target, count, columns in ((summary, len(data['rows']), 18), (details, len(data['rows']), 18),
+    for target, count, columns in ((summary, len(data['rows']), 21), (details, len(data['rows']), 18),
                                    (commissions, len(commission_rows), 5), (employees, len(data['employee_summary']), 8)):
         target.autofilter(2, 0, count + 2, columns - 1)
     book.close()

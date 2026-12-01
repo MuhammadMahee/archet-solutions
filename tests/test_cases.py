@@ -69,18 +69,18 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
     assert cached['Employee summary']['C4'].value == 1
     assert cached['Employee summary']['D4'].value == 1
     assert cached['Employee summary']['E4'].value == 2500
-    assert cached['Employee summary']['F4'].value == 1000
-    assert cached['Employee summary']['G4'].value == 3500
+    assert cached['Employee summary']['F4'].value == 0
+    assert cached['Employee summary']['G4'].value == 2500
     assert book['Employee summary']['H4'].value == '=Original submitter'
     assert book['Employee summary']['H4'].data_type == 's'
-    assert cached['Employee Commission']['B4'].value == 1000
+    assert cached['Employee Commission']['B4'].value == 0
     assert cached['Employee Commission']['C4'].value == 2500
-    assert cached['Employee Commission']['D4'].value == 3500
+    assert cached['Employee Commission']['D4'].value == 2500
     assert book['Employee Commission']['A4'].data_type == 's'
     assert 'SUMIFS' in summary['Q4'].value
     assert 'QUOTIENT' in summary['O4'].value
-    assert summary.auto_filter.ref == 'A3:R8'
-    assert '>=3,1100,1000' in summary['O4'].value
+    assert summary.auto_filter.ref == 'A3:U8'
+    assert 'INT(S4/3)*IF(S4>=9,1100,1000)*100' in summary['U4'].value
     assert 'COUNTIFS' in summary['N4'].value
     assert 'Summary!$M$4:$M$8' in book['Employee Commission']['B4'].value
     with ZipFile(output) as archive:
@@ -89,8 +89,9 @@ def test_workbook_checkbox_id_links_formulas_and_literal_text():
 
 
 @pytest.mark.parametrize('days,expected', [
-    (0, 0), (1, 1000), (2, 2000), (3, 3300), (4, 4400), (5, 5500),
-    (6, 6600), (7, 7700), (8, 8800), (9, 9900), (10, 11000), (12, 13200), (15, 16500),
+    (0, 0), (1, 0), (2, 0), (3, 1000), (4, 1000), (5, 1000),
+    (6, 2000), (7, 2000), (8, 2000), (9, 3300), (10, 3300), (11, 3300),
+    (12, 4400), (13, 4400), (14, 4400), (15, 5500), (16, 5500), (17, 5500), (18, 6600),
 ])
 
 def test_report_rejection_commission_thresholds(days, expected):
@@ -116,7 +117,7 @@ def test_report_rejection_commission_thresholds(days, expected):
     assert cached['F4'].value == expected
     assert cached['G4'].value == expected + 2500
     sheet = load_workbook(output)['Employee summary']
-    assert sheet['F4'].value == '=C4*IF(C4>=3,1100,1000)'
+    assert sheet['F4'].value == '=INT(C4/3)*IF(C4>=9,1100,1000)'
     assert sheet['G4'].value == '=E4+F4'
     assert sheet['F4'].comment is None
     assert all(cell.value is None for cell in sheet[2])
@@ -145,26 +146,26 @@ def test_commission_splits_equally_between_people_not_duplicate_cases(same_name)
     users, amounts = cases.case_commissions(rows)
     people = {r['user_id']: r for r in users}
     assert len(people) == 2
-    assert people['alice']['rejection_commission'] == 3850
-    assert people['bob']['rejection_commission'] == 550
+    assert people['alice']['rejection_commission'] == 875
+    assert people['bob']['rejection_commission'] == 125
     assert people['alice']['theft_commission'] == people['bob']['theft_commission'] == 1250
-    assert sum(r['rejection_commission'] for r in users) == 4400
-    assert sum(r['total_commission'] for r in users) == 6900
+    assert sum(r['rejection_commission'] for r in users) == 1000
+    assert sum(r['total_commission'] for r in users) == 3500
     # Three duplicate Alice forms still get the same total share as Bob's one form.
-    assert sum(amounts[rows[i]['id']][0] for i in (0, 4, 5)) == amounts[rows[6]['id']][0] == 550
+    assert sum(amounts[rows[i]['id']][0] for i in (0, 4, 5)) == amounts[rows[6]['id']][0] == 125
     output = cases.report_workbook(dict(start='2026-11-01', end='2026-11-30', rows=rows,
         ranking=[], employee_summary=[dict(username='EMP1', name='Employee', filled_by='Alice, Bob', rejections=4, theft=1)]),
         'https://portal.example/internal')
     book = load_workbook(output, data_only=True)
-    assert book['Employee summary']['F4'].value == 4400
-    assert book['Employee summary']['G4'].value == 6900
-    assert book['Employee Commission']['B4'].value == 3850
-    assert book['Employee Commission']['B5'].value == 550
-    # Falling below three approved employee-days removes the bonus for both submitters.
+    assert book['Employee summary']['F4'].value == 1000
+    assert book['Employee summary']['G4'].value == 3500
+    assert book['Employee Commission']['B4'].value == 875
+    assert book['Employee Commission']['B5'].value == 125
+    # Fewer than three approved employee-days earns no rejection commission.
     rows[2]['status'] = rows[3]['status'] = 'pending'
     people = {r['user_id']: r for r in cases.case_commissions(rows)[0]}
-    assert people['alice']['rejection_commission'] == 1500
-    assert people['bob']['rejection_commission'] == 500
+    assert people['alice']['rejection_commission'] == 0
+    assert people['bob']['rejection_commission'] == 0
 
 
 def test_commission_split_preserves_cents_with_three_submitters():
@@ -210,12 +211,12 @@ def test_employee_summary_approved_distinct_days_across_senders_and_pages(client
     assert book['Employee summary']['D4'].value == 1
     assert book['Employee summary']['H4'].value == 'Mahee, Member'
     commissions = {r['user_name']: r for r in report['employee_commission']}
-    assert commissions['Mahee']['rejection_commission'] == 500
-    assert commissions['Member']['rejection_commission'] == 2500
+    assert commissions['Mahee']['rejection_commission'] == 0
+    assert commissions['Member']['rejection_commission'] == 0
     assert commissions['Member']['theft_commission'] == 2500
-    assert sum(r['total_commission'] for r in commissions.values()) == 5500
-    assert book['Employee Commission']['B4'].value == 500
-    assert book['Employee Commission']['D5'].value == 5000
+    assert sum(r['total_commission'] for r in commissions.values()) == 2500
+    assert book['Employee Commission']['B4'].value == 0
+    assert book['Employee Commission']['D5'].value == 2500
 
 
 @pytest.mark.parametrize('field,value',[

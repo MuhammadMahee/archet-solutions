@@ -104,7 +104,7 @@ def main():
                 owner.locator('.nav [data-page="case-report"]').click()
                 expect(owner.locator('#case-ranking')).to_contain_text('Member')
                 expect(owner.locator('#case-ranking th')).to_have_text(['User (Filled By)','Rejection Commission','Theft Commission','Total Commission'])
-                expect(owner.locator('#case-ranking tbody tr').first).to_contain_text('Rs 1,000.00')
+                expect(owner.locator('#case-ranking tbody tr').first).to_contain_text('Rs 0.00')
                 expect(owner.locator('#case-report-table')).to_contain_text('EXAMPLE-001')
                 expect(owner.locator('#case-employee-summary')).to_contain_text('Member')
                 expect(owner.locator('#case-employee-summary th')).to_contain_text(['Username','Name','Filled by','Rejections','Theft','Rejection Commission','Theft Commission','Total Commission'])
