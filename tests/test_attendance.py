@@ -76,20 +76,30 @@ def test_every_account_has_access_without_page_grants(client, store, attendance_
     assert 'attendance' in client.get('/api/internal/me').json['user']['page_access']
     team = client.get('/api/internal/attendance/team')
     assert team.status_code == 200
-    assert len(team.json['people']) == (1 if username == 'Member' else 3)
+    assert len(team.json['people']) == 3
+    assert team.json['can_manage_all'] is True
     assert client.get('/api/internal/attendance/report').status_code == 200
 
 
-def test_member_cannot_read_or_edit_someone_else(client, store, attendance_db):
+def test_member_can_create_read_and_edit_someone_else(client, store, attendance_db):
     login(client,'Member')
-    assert write(client,'attendance',record(store.admin)).status_code == 403
+    draft = record(store.admin)
+    assert write(client,'attendance',draft).json['revision'] == 1
     query = '?user_id='+store.admin['id']+'&date='+attendance.today().isoformat()
-    assert client.get('/api/internal/attendance/entry'+query).status_code == 403
-    assert client.get('/api/internal/attendance/report?user_id='+store.admin['id']).status_code == 403
-    assert attendance_db.execute('select count(*) as n from public.attendance_records').fetchone()['n'] == 0
+    entry = client.get('/api/internal/attendance/entry'+query).json['entry']
+    assert entry['status'] == 'present' and entry['revision'] == 1
+    draft.update(status='half_day',revision=1)
+    assert write(client,'attendance',draft).json['revision'] == 2
+    assert write(client,'attendance',draft).status_code == 409
+    report = client.get('/api/internal/attendance/report?user_id='+store.admin['id']).json
+    assert len(report['rows']) == 1 and report['rows'][0]['status'] == 'half_day'
+    assert report['rows'][0]['updated_by_name'] == 'Member'
+    audit = attendance_db.execute('select * from public.attendance_history order by id').fetchall()
+    assert len(audit) == 2
+    assert all(str(row['changed_by']) == store.member['id'] for row in audit)
 
 
-def test_four_statuses_report_counts_and_private_scope(client, store, attendance_db):
+def test_four_statuses_report_counts_and_team_filters(client, store, attendance_db):
     login(client,'OtherAdmin')
     # Use the first four dates of a completed month to keep monthly assertions stable.
     month = '2026-01'
@@ -100,10 +110,11 @@ def test_four_statuses_report_counts_and_private_scope(client, store, attendance
     draft = record(store.owner); draft.update(date=month+'-01')
     assert write(admin,'attendance',draft).status_code == 200
     member = index.app.test_client(); login(member,'Member')
-    report = member.get('/api/internal/attendance/report?month='+month).json
+    report = member.get('/api/internal/attendance/report?month='+month+'&user_id='+store.member['id']).json
     assert len(report['rows']) == 4 and report['present_days'] == 1.5
     assert report['counts'] == dict.fromkeys(attendance.STATUSES,1)
     assert {row['user_id'] for row in report['rows']} == {store.member['id']}
+    assert len(member.get('/api/internal/attendance/report?month='+month).json['rows']) == 5
     assert len(admin.get('/api/internal/attendance/report?month='+month).json['rows']) == 5
     assert len(admin.get('/api/internal/attendance/report?month='+month+'&user_id='+store.member['id']).json['rows']) == 4
     assert client.get('/api/internal/attendance/report?month=2025-12').json['counts'] == dict.fromkeys(attendance.STATUSES,0)
@@ -136,8 +147,9 @@ def test_invalid_entries_rejected(client, store, attendance_db, field, value):
     assert write(client,'attendance',draft).status_code == 400
 
 
-def test_missing_and_inactive_accounts(client, store, attendance_db):
-    login(client,'OtherAdmin')
+@pytest.mark.parametrize('username', ['Member','OtherAdmin'])
+def test_missing_and_inactive_accounts(client, store, attendance_db, username):
+    login(client,username)
     draft = record(store.member); draft['user_id'] = str(uuid4())
     assert write(client,'attendance',draft).status_code == 404
     attendance_db.execute('update public.portal_users set active=false where id=%s',(store.member['id'],))
@@ -151,24 +163,27 @@ def test_history_failure_rolls_back_record(client, store, attendance_db):
     assert attendance_db.execute('select count(*) as n from public.attendance_records').fetchone()['n'] == 0
 
 
-def test_member_cannot_create_or_edit_own_attendance(client, store, attendance_db):
+def test_member_can_create_and_edit_own_attendance(client, store, attendance_db):
     admin = index.app.test_client(); login(admin,'OtherAdmin')
     draft = record(store.member)
     assert write(admin,'attendance',draft).status_code == 200
     login(client,'Member')
     draft.update(status='absent',revision=1)
-    assert write(client,'attendance',draft).status_code == 403
+    assert write(client,'attendance',draft).json['revision'] == 2
     draft.update(date=(attendance.today()-timedelta(days=1)).isoformat(),revision=0)
-    assert write(client,'attendance',draft).status_code == 403
-    saved = attendance_db.execute('select status,revision from public.attendance_records').fetchall()
-    assert saved == [{'status':'present','revision':1}]
-    assert attendance_db.execute('select count(*) as n from public.attendance_history').fetchone()['n'] == 1
+    assert write(client,'attendance',draft).json['revision'] == 1
+    saved = attendance_db.execute('select status,revision from public.attendance_records order by revision').fetchall()
+    assert saved == [{'status':'absent','revision':1}, {'status':'absent','revision':2}]
+    assert attendance_db.execute('select count(*) as n from public.attendance_history').fetchone()['n'] == 3
     assert client.get('/api/internal/attendance/report').status_code == 200
 
 
-def test_member_service_write_rejected_before_database_access(store, monkeypatch):
+def test_member_invalid_write_rejected_before_database_access(client, store, monkeypatch):
     def no_connection():
-        raise AssertionError('Member write reached the database')
+        raise AssertionError('Invalid write reached the database')
     monkeypatch.setattr(attendance,'connect',no_connection)
-    with pytest.raises(PortalError,match='Only administrators'):
-        attendance.save_attendance(store.member,record(store.member))
+    login(client,'Member')
+    draft = record(store.admin); draft['status'] = 'holiday'
+    response = write(client,'attendance',draft)
+    assert response.status_code == 400
+    assert 'Choose Present' in response.json['message']

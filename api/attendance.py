@@ -1,4 +1,4 @@
-"""Team attendance: members view their records; only admins can make changes."""
+"""Team attendance: admins and members can manage attendance for the whole team."""
 from calendar import monthrange
 from datetime import date
 import re
@@ -13,10 +13,7 @@ STATUSES = {'present': 'Present', 'absent': 'Absent', 'weekly_off': 'Weekly Off'
 def target_user(user, requested=None):
     if requested is not None and not isinstance(requested, str):
         raise PortalError('Choose a valid team member.')
-    uid = valid_id(requested if requested else str(user['id']))
-    if user['role'] != 'admin' and uid != str(user['id']):
-        raise PortalError('You can only access your own attendance.', 403)
-    return uid
+    return valid_id(requested if requested else str(user['id']))
 
 
 def attendance_date(value):
@@ -49,7 +46,7 @@ def record_view(row):
 
 def read_report(user, month, requested=None):
     start, end = month_dates(month)
-    uid = target_user(user, requested) if requested or user['role'] != 'admin' else None
+    uid = target_user(user, requested) if requested else None
     with connect() as conn:
         rows = conn.execute('''select a.user_id,u.display_name,u.username,a.attendance_date,
             a.status,a.revision,a.updated_at,editor.display_name as updated_by_name
@@ -65,8 +62,6 @@ def read_report(user, month, requested=None):
 
 
 def save_attendance(user, payload):
-    if user['role'] != 'admin':
-        raise PortalError('Only administrators can fill or edit attendance.', 403)
     uid = target_user(user, payload.get('user_id'))
     day = attendance_date(payload.get('date'))
     status, revision = payload.get('status'), payload.get('revision')
@@ -81,8 +76,6 @@ def save_attendance(user, payload):
             person = conn.execute('select id,active from public.portal_users where id=%s', (uid,)).fetchone()
             if not person:
                 raise PortalError('Team member not found.', 404)
-            if not person['active'] and user['role'] != 'admin':
-                raise PortalError('This account is inactive.', 403)
             prior = conn.execute('select status,revision from public.attendance_records where user_id=%s and attendance_date=%s', (uid, day)).fetchone()
             if (prior['revision'] if prior else 0) != revision:
                 raise PortalError('Attendance changed since you opened it. Reload the entry and try again.', 409)
@@ -101,13 +94,11 @@ def register_attendance(app):
     @app.get('/api/internal/attendance/team')
     @require_user()
     def attendance_team():
-        user = g.portal_user
         with connect() as conn:
             people = conn.execute('''select id,display_name,username,active from public.portal_users
-                where (%s or id=%s) order by active desc,lower(display_name),id''',
-                (user['role'] == 'admin', user['id'])).fetchall()
+                order by active desc,lower(display_name),id''').fetchall()
         return jsonify(people=[{**p, 'id': str(p['id'])} for p in people], today=today().isoformat(),
-                       can_manage_all=user['role'] == 'admin')
+                       can_manage_all=True)
 
     @app.get('/api/internal/attendance/entry')
     @require_user()
@@ -125,6 +116,6 @@ def register_attendance(app):
         return jsonify(read_report(g.portal_user, request.args.get('month', today().strftime('%Y-%m')), request.args.get('user_id')))
 
     @app.post('/api/internal/attendance')
-    @require_user(admin=True)
+    @require_user()
     def attendance_save():
         return jsonify(save_attendance(g.portal_user, body()))

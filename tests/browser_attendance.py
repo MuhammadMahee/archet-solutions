@@ -56,19 +56,28 @@ def main():
             expect(page.locator('#login')).to_be_visible()
             login('Member')
             expect(page.locator('.nav [data-page="attendance"]')).to_be_visible()
-            expect(page.locator('.attendance-entry')).to_be_hidden()
-            expect(page.locator('#attendance-rows button')).to_have_count(0)
-            expect(page.locator('#page-attendance thead th:last-child')).to_be_hidden()
+            expect(page.locator('.attendance-entry')).to_be_visible()
+            expect(page.locator('#attendance-person')).to_be_enabled()
+            expect(page.locator('#attendance-person option')).to_have_count(3)
+            expect(page.locator('#attendance-report-person-label')).to_be_visible()
+            expect(page.locator('#attendance-rows button')).to_have_count(1)
+            expect(page.locator('#page-attendance thead th:last-child')).to_be_visible()
             expect(page.locator('#attendance-rows tr')).to_have_count(1)
             expect(page.locator('#attendance-total')).to_contain_text('0.5 present days')
-            current_day = page.locator('#attendance-date').input_value()
-            response = page.request.post(origin+'/api/internal/attendance',data={
-                'user_id':fake.member['id'],'date':current_day,'status':'absent','revision':2},
-                headers={'Origin':origin,'X-Archet-Request':'1'})
-            assert response.status == 403
+            page.locator('#attendance-person').select_option(fake.admin['id'])
+            expect(page.locator('#attendance-entry-state')).to_contain_text('Not marked',timeout=20000)
+            save('present')
+            expect(page.locator('#attendance-rows tr')).to_have_count(2)
+            page.locator('#attendance-rows button[data-attendance-user="'+fake.member['id']+'"]').click()
+            expect(page.locator('#attendance-entry-state')).to_have_text('Saved: Half Day',timeout=20000)
+            save('weekly_off')
+            save('half_day')
             page.reload()
-            expect(page.locator('#attendance-total')).to_contain_text('0.5 present days',timeout=20000)
-            expect(page.locator('.attendance-entry')).to_be_hidden()
+            expect(page.locator('#attendance-total')).to_contain_text('1.5 present days',timeout=20000)
+            expect(page.locator('.attendance-entry')).to_be_visible()
+            page.locator('#attendance-report-person').select_option(fake.admin['id'])
+            expect(page.locator('#attendance-rows tr')).to_have_count(1,timeout=20000)
+            expect(page.locator('#attendance-rows')).to_contain_text('Member')
             page.screenshot(path=str(artifacts/'attendance-member-desktop.png'),full_page=True)
             page.locator('#logout').click()
             expect(page.locator('#login')).to_be_visible()
@@ -83,7 +92,7 @@ def main():
             # A second editor changes the record while the admin form stays open.
             current_day = page.locator('#attendance-date').input_value()
             response = page.request.post(origin+'/api/internal/attendance',data={
-                'user_id':fake.member['id'],'date':current_day,'status':'present','revision':3},
+                'user_id':fake.member['id'],'date':current_day,'status':'present','revision':5},
                 headers={'Origin':origin,'X-Archet-Request':'1'})
             assert response.status == 200
             page.locator('[name="attendance-status"][value="absent"]').check()
@@ -95,7 +104,7 @@ def main():
             page.locator('#attendance-person').select_option(fake.owner['id'])
             expect(page.locator('#attendance-entry-state')).to_contain_text('Not marked',timeout=20000)
             save('present')
-            expect(page.locator('#attendance-rows tr')).to_have_count(2)
+            expect(page.locator('#attendance-rows tr')).to_have_count(3)
             page.locator('#attendance-report-person').select_option(fake.member['id'])
             expect(page.locator('#attendance-rows tr')).to_have_count(1,timeout=20000)
             page.screenshot(path=str(artifacts/'attendance-admin-desktop.png'),full_page=True)
