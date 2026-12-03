@@ -19,6 +19,9 @@ from api.portal import PortalError, body, require_user, text_field, valid_id
 from api.sales import connect, today
 from api.calling_tree import active_roster
 from api.store_names import store_labels
+from api.dealer_policy import RETIRED_DEALERS
+
+RETIRED_CASE_DEALERS = sorted({name.casefold() for name in RETIRED_DEALERS})
 
 CASE_TYPES = ('Payment Fraud', 'Fraud Transaction (Non Up)', 'Rejections',
               'Suspicious Activity', 'Theft', 'Refund (All customer)',
@@ -374,10 +377,10 @@ def visible_case(conn, case_id, lock=False):
     uid = g.portal_user['id']
     row = conn.execute('''select c.*,coalesce(nullif(trim(u.display_name),''),u.username) as filled_by
         from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
-        where c.id=%s and c.deleted_at is null
+        where c.id=%s and c.deleted_at is null and lower(trim(c.dealer)) <> all(%s)
         and (%s or coalesce(c.sender_id,c.submitted_by)=%s or exists(select 1 from public.case_recipients r
         where r.case_id=c.id and r.user_id=%s))''' + (' for update of c' if lock else ''),
-        (valid_id(case_id), g.portal_user['role'] == 'admin', uid, uid)).fetchone()
+        (valid_id(case_id), RETIRED_CASE_DEALERS, g.portal_user['role'] == 'admin', uid, uid)).fetchone()
     if not row:
         raise PortalError('Case not found.', 404)
     return row
@@ -392,8 +395,8 @@ def report_data(start, end, offset=0, *, export=False):
             count(*) filter(where c.status='not_approved') as not_approved,
             count(*) filter(where c.status='pending') as pending
             from public.violation_cases c join public.portal_users u on u.id=coalesce(c.sender_id,c.submitted_by)
-            where c.deleted_at is null and c.violation_date between %s and %s group by coalesce(c.sender_id,c.submitted_by),u.username,u.display_name
-            order by submitted desc,user_name,user_id''', (start,end)).fetchall()
+            where c.deleted_at is null and lower(trim(c.dealer)) <> all(%s) and c.violation_date between %s and %s group by coalesce(c.sender_id,c.submitted_by),u.username,u.display_name
+            order by submitted desc,user_name,user_id''', (RETIRED_CASE_DEALERS,start,end)).fetchall()
         employee_summary = conn.execute('''select upper(trim(c.employee_ntid)) as username,
             (array_agg(trim(c.employee_name) order by c.violation_date desc,c.submitted_at desc,c.id desc))[1] as name,
             string_agg(distinct coalesce(nullif(trim(u.display_name),''),u.username), ', '
@@ -401,9 +404,9 @@ def report_data(start, end, offset=0, *, export=False):
             count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='rejections') as rejections,
             count(distinct c.violation_date) filter(where c.status='approved' and lower(trim(c.case_type))='theft') as theft
             from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
-            where c.deleted_at is null and c.violation_date between %s and %s
+            where c.deleted_at is null and lower(trim(c.dealer)) <> all(%s) and c.violation_date between %s and %s
             and lower(trim(c.case_type)) in ('rejections','theft')
-            group by upper(trim(c.employee_ntid)) order by rejections desc,name,username''', (start,end)).fetchall()
+            group by upper(trim(c.employee_ntid)) order by rejections desc,name,username''', (RETIRED_CASE_DEALERS,start,end)).fetchall()
         # Full scenario text and recipients are needed only for the workbook.
         extra = ''' ,c.subject,c.body,c.dealer,c.store_id,c.store_name,c.submitted_at,
             coalesce((select string_agg(r.recipient_name, ', ' order by r.recipient_name,r.user_id)
@@ -414,14 +417,14 @@ def report_data(start, end, offset=0, *, export=False):
             c.employee_ntid,c.employee_name,c.case_type,c.status,c.submitted_by as filled_by_id,
             coalesce(nullif(trim(u.display_name),''),u.username) as filled_by {extra}
             from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
-            where c.deleted_at is null and c.violation_date between %s and %s
+            where c.deleted_at is null and lower(trim(c.dealer)) <> all(%s) and c.violation_date between %s and %s
             order by c.violation_date desc,c.submitted_at desc,c.id desc limit %s offset %s''',
-            (start,end,None if export else PAGE_SIZE+1,0 if export else offset)).fetchall()
+            (RETIRED_CASE_DEALERS,start,end,None if export else PAGE_SIZE+1,0 if export else offset)).fetchall()
         commission_cases = rows if export else conn.execute('''select c.id,c.violation_date as date,
             c.employee_ntid,c.case_type,c.status,c.submitted_by as filled_by_id,
             coalesce(nullif(trim(u.display_name),''),u.username) as filled_by
             from public.violation_cases c join public.portal_users u on u.id=c.submitted_by
-            where c.deleted_at is null and c.violation_date between %s and %s''', (start,end)).fetchall()
+            where c.deleted_at is null and lower(trim(c.dealer)) <> all(%s) and c.violation_date between %s and %s''', (RETIRED_CASE_DEALERS,start,end)).fetchall()
     employee_commission, _ = case_commissions(commission_cases)
     for row in employee_summary:
         row['rejection_commission'] = rejection_commission(row['rejections'])
@@ -488,7 +491,7 @@ def register_cases(app):
         if folder == 'all' and g.portal_user['role'] != 'admin':
             raise PortalError('Administrator access is required.', 403)
         uid, offset = g.portal_user['id'], page_offset()
-        where, args = ['c.deleted_at is null'], [uid]
+        where, args = ['c.deleted_at is null', 'lower(trim(c.dealer)) <> all(%s)'], [uid, RETIRED_CASE_DEALERS]
         if folder == 'inbox':
             where.append('r.user_id is not null')
         elif folder == 'sent':
@@ -515,8 +518,9 @@ def register_cases(app):
         with connect() as conn:
             count = conn.execute('''select count(*) as count from public.case_recipients r
                 join public.violation_cases c on c.id=r.case_id
-                where r.user_id=%s and r.read_at is null and c.deleted_at is null''',
-                                 (g.portal_user['id'],)).fetchone()['count']
+                where r.user_id=%s and r.read_at is null and c.deleted_at is null
+                and lower(trim(c.dealer)) <> all(%s)''',
+                                 (g.portal_user['id'], RETIRED_CASE_DEALERS)).fetchone()['count']
         return jsonify(count=count)
 
     @app.get('/api/internal/cases/report')

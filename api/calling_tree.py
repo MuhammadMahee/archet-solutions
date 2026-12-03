@@ -29,7 +29,7 @@ ALIASES = {'connect':'Connect','california':'California','spdica':'California',
            'srh':'SRH','supreme':'SRH','amq':'AMQ','arm':'ARM',
            'arm1':'AMQ','arm2':'ARM','armwireless':'ARM','dfwireless':'AMQ',
            'arbf':'ARBF','arbfwirelessmetro':'ARBF','arbfwireless':'ARBF',
-           'magic':'MAGIC'}
+           'magic':'MAGIC','smokemagic':'MAGIC'}
 DEALERS = {'connect':'Connect','california':'California','srh':'SRH','arm1':'AMQ','arm2':'ARM','arbf':'ARBF'}
 
 
@@ -92,7 +92,7 @@ def parse_workbook(data, worksheet=''):
             alias=re.sub(r'[^a-z0-9]','',mapped['original_dealer'].lower())
             dealer=ALIASES.get(alias)
             if not dealer:
-                raise PortalError(f'Row {idx}: unknown dealer. Use Connect, California, SRH, ARM, ARBF or MAGIC.')
+                raise PortalError(f'Row {idx}: unknown dealer. Use Connect, California, ARM or ARBF.')
             if not active_dealer(dealer):
                 continue
             # Existing directory IDs are case-sensitive and are not RT-POS IDs.

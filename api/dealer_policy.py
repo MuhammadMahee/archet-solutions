@@ -1,8 +1,8 @@
 """Active portal dealers. Archived data remains intact for record keeping."""
 
-RETIRED_DEALERS = frozenset({'AMQ'})
-RETIRED_SOURCES = frozenset({'arm1'})
+RETIRED_DEALERS = frozenset({'AMQ', 'SRH', 'MAGIC', 'Smoke Magic', 'SMOKE MAGIC', 'SUPREME'})
+RETIRED_SOURCES = frozenset({'arm1', 'srh'})
 
 
 def active_dealer(dealer):
-    return dealer not in RETIRED_DEALERS
+    return str(dealer).strip().casefold() not in {name.casefold() for name in RETIRED_DEALERS}

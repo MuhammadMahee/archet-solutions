@@ -630,3 +630,34 @@ def test_sender_and_admin_delete_hide_case_inbox_pictures_and_reports(client,sto
     assert record['deleted_at'] and str(record['deleted_by'])==store.member['id']
     cid2=write(client,'cases',payload([store.admin['id']])).json['id']
     assert write(owner,'cases/'+cid2,{'revision':1},'DELETE').status_code==200
+
+
+@pytest.mark.parametrize('dealer', ['SRH', 'MAGIC', 'Smoke Magic', 'SUPREME'])
+def test_retired_store_cases_hidden_everywhere_without_deleting(client, store, case_db, dealer):
+    login(client)
+    draft = payload([store.member['id']])
+    draft['attachments'] = [picture()]
+    cid = write(client, 'cases', draft).json['id']
+    aid = client.get('/api/internal/cases/' + cid).json['attachments'][0]['id']
+    # Archive the location in temporary tables only; the underlying case stays intact.
+    case_db.execute('update public.violation_cases set dealer=%s where id=%s', (dealer, cid))
+    for folder in ('sent', 'all', 'inbox'):
+        assert client.get('/api/internal/cases?folder=' + folder).json['cases'] == []
+    member = signed_in('Member')
+    assert member.get('/api/internal/cases?folder=inbox').json['cases'] == []
+    assert member.get('/api/internal/cases/unread').json['count'] == 0
+    for actor in (client, member):
+        assert actor.get('/api/internal/cases/' + cid).status_code == 404
+        assert actor.get('/api/internal/cases/' + cid + '/attachments/' + aid).status_code == 404
+    assert write(client, 'cases/' + cid, {'revision': 1, 'subject': 'Edit'}, 'PATCH').status_code == 404
+    day = cases.today().isoformat()
+    query = '?start=' + day + '&end=' + day
+    report = client.get('/api/internal/cases/report' + query).json
+    assert report['total'] == 0 and report['rows'] == report['ranking'] == report['employee_summary'] == []
+    export = client.get('/api/internal/cases/report/export' + query)
+    assert export.status_code == 200
+    values = [c.value for ws in load_workbook(BytesIO(export.data)) for row in ws for c in row]
+    assert dealer not in values and cid not in values
+    saved = case_db.execute('select dealer,deleted_at from public.violation_cases where id=%s', (cid,)).fetchone()
+    assert saved['dealer'] == dealer and saved['deleted_at'] is None
+    assert case_db.execute('select count(*) as count from public.case_attachments where case_id=%s', (cid,)).fetchone()['count'] == 1

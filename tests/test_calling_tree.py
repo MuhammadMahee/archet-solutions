@@ -51,7 +51,7 @@ def test_dealer_aliases_preserve_ids_and_metadata():
         ['SPDI-CA','SPSCA1','Cali','Store 3','Person'],
         ['SUPREME','TX1','Dallas','Store 4','Person'],
         ['ARBF Wireless Metro','C-70851157','Metro','Store 5','Person']]))
-    assert [r['dealer'] for r in rows]==['ARM','California','SRH','ARBF']
+    assert [r['dealer'] for r in rows]==['ARM','California','ARBF']
     assert rows[0]['original_dealer']=='Arm Wireless'
     assert rows[0]['store_id']=='317-002'
     assert rows[0]['market']=='CHICAGO'
@@ -91,10 +91,10 @@ def test_directory_only_stores_preserve_internal_ids_and_dealer_labels():
     assert rows[0]['store_id']==sid
     assert rows[0]['dealer']=='ARBF'
     assert rows[0]['original_dealer']=='ARBF Wireless'
-    assert rows[1]['dealer']=='MAGIC'
+    assert len(rows)==1
     day=date(2026,11,1)
     result=sales.restrict_to_roster([],rows,{},[],day,day)
-    assert len(result)==2
+    assert len(result)==1
     assert all(r['unmatched'] and r['total_boxes'] is None for r in result)
 
 

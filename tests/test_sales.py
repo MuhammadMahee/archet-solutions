@@ -277,8 +277,8 @@ def test_invalid_ranges_are_rejected_before_database(client, query):
 
 
 @pytest.mark.parametrize('force', [False, True])
-def test_five_active_workers_actually_start_together(monkeypatch, force):
-    barrier = Barrier(5, timeout=5)
+def test_four_active_workers_actually_start_together(monkeypatch, force):
+    barrier = Barrier(4, timeout=5)
     calls = []
     class Result:
         def __init__(self, value): self.value = value

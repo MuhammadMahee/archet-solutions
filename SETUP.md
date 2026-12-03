@@ -1,19 +1,20 @@
 # Archet internal workspace setup
 
-## SRH viewer account
+## Retired SRH and Magic stores
 
-`AbdulMuqtadir` (display name Abdul Muqtadir) has a mandatory server-side
-policy in `api/account_scope.py`: view-only Sales Update, Opening / Closing,
-and Compliance, restricted to SRH. Editable page grants and role changes cannot
-broaden this account's access. Calling Tree, Attendance, account administration,
-other modules, sheet history, source sync, and report mutations are denied.
-Report rows, directories, filter choices, totals, coverage, and Excel exports
-are scoped before returning them. Shared custom-column definitions and presence
-are not exposed. The account can still sign out and change its own password.
+SRH and Magic (including Smoke Magic and Supreme aliases) are retired from the
+portal alongside AMQ. Calling Tree, reports, filters, exports, quota, schedules,
+spreadsheet history, cases, Inbox counts, and case reports exclude their records.
+SRH no longer starts sales or opening/closing sync jobs. All existing database
+records remain intact; no data deletion or migration is required.
 
-Deploy this policy before activating the account. Credentials belong in Supabase
-Auth, never in source files. Verify with `python -m pytest -q tests/test_account_scope.py`
-and `python tests/browser_account_scope.py`.
+`AbdulMuqtadir` (Abdul Muqtadir) has no portal pages or dealer access. The mandatory
+server-side policy in `api/account_scope.py` applies to existing sessions and
+cannot be broadened by page grants or role changes. Sign-in shows an empty-access
+notice; report, spreadsheet, export, case, and other protected data routes are
+denied. The account can still sign out and change its password.
+
+Verify with `python -m pytest -q tests` and `python tests/browser_account_scope.py`.
 
 ## Violation cases and Inbox
 
@@ -85,8 +86,8 @@ creates messages or sends notifications to production users.
 AMQ is retired from the internal portal. Existing database records are retained,
 but AMQ is excluded from active Calling Trees, sales and quota reports, filters,
 exports, opening/closing and compliance directories, and spreadsheet history.
-New Calling Tree and schedule uploads skip its aliases. The five active RT-POS
-accounts continue syncing; `arm1` no longer starts a worker or contributes to
+New Calling Tree and schedule uploads skip its aliases. The four active RT-POS
+accounts continue syncing; `arm1` and `srh` no longer start a worker or contributes to
 sync progress and coverage. Historical account mappings below document the
 original imports, not the active dealer list. No database migration is required.
 

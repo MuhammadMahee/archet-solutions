@@ -438,6 +438,14 @@ function enterWorkspace(user, freshLogin = false) {
   $('avatar').textContent = user.display_name.slice(0,1).toUpperCase(); $('greeting').textContent = 'Welcome back, ' + user.display_name.split(' ')[0] + '.';
   $('users-nav').hidden = user.role !== 'admin'; $('login-password').value = ''; notice('');
   document.querySelectorAll('[data-page]').forEach(button => { button.hidden = !canOpen(button.dataset.page); });
+  document.querySelectorAll('section[id^="page-"]').forEach(section => { section.hidden = true; });
+  if (user.page_access?.length === 0) {
+    page = null;
+    document.body.classList.remove('sales-mode', 'invoices-mode', 'workforce-mode');
+    $('workspace-page-label').textContent = 'Workspace';
+    notice('No portal access is assigned to your account. Contact your administrator.');
+    return;
+  }
   window.casesDashboard?.start();
   const requested=location.hash.slice(1)||(location.pathname==='/ai-workforce'?'workforce':'sales');
   const initial=['storehours','storehoursreport'].includes(requested)?'spreadsheet':requested;
