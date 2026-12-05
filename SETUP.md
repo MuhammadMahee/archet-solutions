@@ -8,11 +8,16 @@ spreadsheet history, cases, Inbox counts, and case reports exclude their records
 SRH no longer starts sales or opening/closing sync jobs. All existing database
 records remain intact; no data deletion or migration is required.
 
-`AbdulMuqtadir` (Abdul Muqtadir) has no portal pages or dealer access. The mandatory
-server-side policy in `api/account_scope.py` applies to existing sessions and
-cannot be broadened by page grants or role changes. Sign-in shows an empty-access
-notice; report, spreadsheet, export, case, and other protected data routes are
-denied. The account can still sign out and change its password.
+`AbdulMuqtadir` (Abdul Muqtadir) has read-only Calling Tree, opening/closing,
+and compliance access to GAS STATION 1 and EUFLORA only. The mandatory server-side
+policy in `api/account_scope.py` limits exact dealer/store IDs, including exports,
+filters, and live revisions, regardless of role or page grants. Writes and other
+pages remain denied. Sign-out and password changes remain available.
+
+Migration 037 supports the December workbook's Gas Station and MONSOON dealers.
+Calling Tree clocks include Oklahoma and the new Illinois markets. Reports group
+EL PASO under NEW MEXICO, including quota, sales, both spreadsheets, exports,
+and market-filtered spreadsheet history. Source market values remain intact.
 
 Verify with `python -m pytest -q tests` and `python tests/browser_account_scope.py`.
 
@@ -113,7 +118,7 @@ Open **Calling Tree** in the sidebar (or `https://internal.archetsolutions.com/#
 
 Required headers are **Dealer**, **Store ID**, **Market**, and **Store Name**. Carrier, DM, State, Dealer Code, Door Code, SAP ID, Address, and ZIP Code are preserved when supplied. If several worksheets contain store lists, enter the worksheet name. Unknown dealers, duplicate dealer/Store ID pairs, and invalid rows stop the upload before the active list changes. A preview also fails safely if another administrator replaces the active list before you apply it.
 
-Supported dealer aliases include CONNECT → Connect, SPDI-CA → California, SUPREME → SRH, DF Wireless → AMQ, Arm Wireless → ARM, and ARBF Wireless Metro → ARBF. AMQ and ARM are accepted directly; older ARM1 and ARM2 labels map to AMQ and ARM respectively. Matching uses exact normalized Store IDs within the dealer, not fuzzy store names. Calling Tree names and markets are used in reports. Unmatched IDs remain visible with unavailable metrics until RT-POS reports them.
+Supported dealer aliases include CONNECT â†’ Connect, SPDI-CA â†’ California, SUPREME â†’ SRH, DF Wireless â†’ AMQ, Arm Wireless â†’ ARM, and ARBF Wireless Metro â†’ ARBF. AMQ and ARM are accepted directly; older ARM1 and ARM2 labels map to AMQ and ARM respectively. Matching uses exact normalized Store IDs within the dealer, not fuzzy store names. Calling Tree names and markets are used in reports. Unmatched IDs remain visible with unavailable metrics until RT-POS reports them.
 
 Only active Calling Tree stores appear in Sales Update, its market/store filters, totals, snapshots, and Excel exports. No active Calling Tree means no sales stores are displayed. Listed stores missing from an otherwise completed source report show zero; unavailable imports show dashes or mark partial totals. The PNG snapshot excludes Dealer and uses the selected market (or ALL MARKETS) and dates in its title. Its vector-style layout has a geometric header, rounded table frame, raised cells with soft shadows and beveled edges, and a prominent totals band. Copy Snapshot and its PNG download fallback export at 1920 pixels wide with height fitted to the report, avoiding empty letterbox space. Very tall reports are scaled down to stay within the 15000-pixel canvas height limit. Cells have darker shadows and a glossy finish; numeric values have no shadows. APO and QPay Conv keep the same gradients as the table. Connect uses the blue palette; other dealers retain their own colors. Partial data is labeled in both the header and footer.
 
@@ -135,7 +140,7 @@ Production variables:
 
 Vercel functions have bounded lifetimes; there is no infinite background loop. `.github/workflows/sales-refresh.yml` triggers the authenticated Vercel endpoint every hour at :01, :21, and :41. GitHub only sends the trigger; credentials, RT-POS downloads, parsing, and database writes stay on Vercel. GitHub schedules can be delayed and are not a precise timing guarantee. Public repositories may have scheduled workflows disabled after 60 days without activity; monitor the Actions page. See [GitHub scheduled workflow behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) and [Vercel function duration limits](https://vercel.com/docs/functions/limitations).
 
-For initial setup, deploy successfully (migration `002_sales_performance.sql` runs automatically), then run **Actions → Refresh sales on Vercel → Run workflow**. The first run fills daily dates from the first of the current Central-time month through today. Every Vercel request processes at most four dates per account; the workflow calls again until the backlog is complete. Supabase records progress, so interrupted runs resume. Today is refreshed on schedule and yesterday is finalized after midnight. Errors preserve saved data and retry after 20 minutes. A database advisory lock prevents overlapping refreshes. Only authenticated admins can use **Sync sources**; it forces a new download of today's reports for all six accounts and immediately retries pending or failed imports through today, bypassing the freshness check and retry delays. Both Sales and Quota keep requesting batches while eligible imports remain and downloads make progress. Continuation requests do not force already completed reports to download again. Keep the page open until sync finishes. Source failures preserve saved data and show a retry message; another click retries immediately. If a sync is already running, the button reports that instead of starting overlapping downloads. Reload only reads saved data. Members can read/export. The scheduler endpoint requires its bearer secret and rejects preview deployments.
+For initial setup, deploy successfully (migration `002_sales_performance.sql` runs automatically), then run **Actions â†’ Refresh sales on Vercel â†’ Run workflow**. The first run fills daily dates from the first of the current Central-time month through today. Every Vercel request processes at most four dates per account; the workflow calls again until the backlog is complete. Supabase records progress, so interrupted runs resume. Today is refreshed on schedule and yesterday is finalized after midnight. Errors preserve saved data and retry after 20 minutes. A database advisory lock prevents overlapping refreshes. Only authenticated admins can use **Sync sources**; it forces a new download of today's reports for all six accounts and immediately retries pending or failed imports through today, bypassing the freshness check and retry delays. Both Sales and Quota keep requesting batches while eligible imports remain and downloads make progress. Continuation requests do not force already completed reports to download again. Keep the page open until sync finishes. Source failures preserve saved data and show a retry message; another click retries immediately. If a sync is already running, the button reports that instead of starting overlapping downloads. Reload only reads saved data. Members can read/export. The scheduler endpoint requires its bearer secret and rejects preview deployments.
 
 To renew expired RT-POS access, replace only the affected account's remembered-login cookies in `RTPOS_COOKIES` and redeploy. Import errors are shown on the Sales Update page. No cookie or raw upstream error is returned to the browser or written to logs.
 
@@ -147,8 +152,8 @@ The application is implemented locally. A Supabase project, production environme
 
 1. Open [Supabase](https://supabase.com/dashboard), choose **New project**, and choose your organization, project name, region, and database password. Select the plan you want.
 2. You no longer need to paste SQL into the SQL Editor. The Vercel production build automatically runs pending files from `supabase/migrations/`. Copy the **Session pooler** connection URI from Supabase's **Connect** dialog (port `5432`) and replace its password placeholder with your database password. Save it as `SUPABASE_DB_URL` in Vercel's **Production** environment variables. This is a PostgreSQL URI, not the HTTPS project URL or API secret key. URL-encode special characters in the password. [Supabase connection instructions](https://supabase.com/docs/guides/database/connecting-to-postgres).
-3. Under **Authentication → Sign In / Providers**, disable **Allow new users to sign up**. Leave email/password sign-in enabled. All accounts are created through the admin panel, not public registration.
-4. Set the Auth Site URL to `https://internal.archetsolutions.com` under **Authentication → URL Configuration**.
+3. Under **Authentication â†’ Sign In / Providers**, disable **Allow new users to sign up**. Leave email/password sign-in enabled. All accounts are created through the admin panel, not public registration.
+4. Set the Auth Site URL to `https://internal.archetsolutions.com` under **Authentication â†’ URL Configuration**.
 5. Copy the project URL and server **secret key** into the existing local `.env` as `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. For a legacy service-role JWT, use `SUPABASE_SERVICE_ROLE_KEY` instead. Never use a publishable/anon key here; never put the secret key in HTML.
 
 Passwords are managed by Supabase Auth. Usernames map to internal Auth identifiers such as `mahee@users.internal.archetsolutions.com`; these are not mailboxes, and no email confirmation is sent. Account roles and active status are checked by Flask on every protected request. All application tables have RLS enabled and browser access revoked. See [Supabase API security](https://supabase.com/docs/guides/api/securing-your-api) and [admin account creation](https://supabase.com/docs/reference/python/admin-api).
@@ -196,11 +201,11 @@ The existing public frontend is preserved in `public.html`. `index.html` is the 
 
 ## 4. Deploy to the existing Vercel project
 
-Push this folder to GitHub and connect that repository under **Vercel → Project → Settings → Git**. Set your production branch (usually `main`). Keep the existing `archetsolutions.com` domain attached. Commits to that branch trigger a production build and database migrations automatically.
+Push this folder to GitHub and connect that repository under **Vercel â†’ Project â†’ Settings â†’ Git**. Set your production branch (usually `main`). Keep the existing `archetsolutions.com` domain attached. Commits to that branch trigger a production build and database migrations automatically.
 
 The committed `vercel.json` selects the Flask framework and runs `python scripts/migrate.py` after dependencies install and before the app is deployed. `pyproject.toml` points Vercel to `api.index:app`. The old `builds`/`routes` configuration has been replaced so the Flask build command runs. Keep the repository root as the Vercel Root Directory and leave Install Command and Output Directory at their defaults. [Vercel Flask build commands](https://vercel.com/docs/frameworks/backend/flask#build-command).
 
-Add these values in **Vercel → Project → Settings → Environment Variables** for Production, then redeploy:
+Add these values in **Vercel â†’ Project â†’ Settings â†’ Environment Variables** for Production, then redeploy:
 
 | Variable | Value |
 | --- | --- |
@@ -238,7 +243,7 @@ This records migration history without executing SQL or deleting existing data. 
 
 ## 5. Connect internal.archetsolutions.com
 
-1. In the **same Vercel project**, open **Settings → Domains → Add Domain**.
+1. In the **same Vercel project**, open **Settings â†’ Domains â†’ Add Domain**.
 2. Enter `internal.archetsolutions.com`. Attach it to the Production environment; do not configure it as a redirect to the public domain.
 3. Vercel displays the DNS record required for this project. At the service managing your domain's DNS, add that record. For a subdomain, it is normally a **CNAME** with **Name/Host `internal`**. Copy the exact target shown by Vercel; do not guess the target.
 4. Keep the existing apex (`@`) and `www` records intact. If there is already a record for `internal`, resolve that record's conflict only.
@@ -270,9 +275,9 @@ The automated tests use a fake Supabase service to check authentication, account
 
 Only the permanent **Mahee** owner can open **Invoices** or read/write its API. Other administrators and members cannot access invoice data. Migration `008_invoices.sql` creates the private ledger table; `009_named_invoices.sql` adds invoice IDs, names, and a private search function. Migration `010_invoice_payment_summary.sql` combines existing market advances into the invoice-level advance and adds the invoice remark. Existing invoices remain available with their amounts preserved. Migrations run through the existing production build command; for local development, apply pending migrations with `python scripts/migrate.py` against the intended database.
 
-Enter an **Invoice name**, choose a month, add each dealer/market, and enter the store count, full-month rate per store, days worked, and optional market remark. Calling Tree names are suggested, and manual names are also supported. **Potential Pay = stores × monthly rate × days worked ÷ calendar days in the invoice month**. The denominator automatically handles 28, 29, 30, and 31 days. Days worked accepts whole numbers from zero to the month's length; new and historical rows default to a full month. Changing months adjusts full-month rows to the new month's length; partial-day entries retain their entered count and must still be valid for the new month. Potential pay is rounded once per market to the nearest cent, with half cents rounded up.
+Enter an **Invoice name**, choose a month, add each dealer/market, and enter the store count, full-month rate per store, days worked, and optional market remark. Calling Tree names are suggested, and manual names are also supported. **Potential Pay = stores Ã— monthly rate Ã— days worked Ã· calendar days in the invoice month**. The denominator automatically handles 28, 29, 30, and 31 days. Days worked accepts whole numbers from zero to the month's length; new and historical rows default to a full month. Changing months adjusts full-month rows to the new month's length; partial-day entries retain their entered count and must still be valid for the new month. Potential pay is rounded once per market to the nearest cent, with half cents rounded up.
 
-Below the market ledger, enter **Advance Already Paid** once and an optional **Invoice remark**. **Total Payable = sum of Potential Pay − Advance Already Paid**; negative totals represent credit. Amounts are in USD. Click **Save changes** to write the complete invoice, including days, advance, and both kinds of remarks, to Supabase; later saves update the same invoice. **New invoice** starts an independent invoice, including another for the same month. A stale tab cannot overwrite a newer save. Historical entries without a store count default to one store, and entries without days worked default to the full invoice month, preserving their existing totals.
+Below the market ledger, enter **Advance Already Paid** once and an optional **Invoice remark**. **Total Payable = sum of Potential Pay âˆ’ Advance Already Paid**; negative totals represent credit. Amounts are in USD. Click **Save changes** to write the complete invoice, including days, advance, and both kinds of remarks, to Supabase; later saves update the same invoice. **New invoice** starts an independent invoice, including another for the same month. A stale tab cannot overwrite a newer save. Historical entries without a store count default to one store, and entries without days worked default to the full invoice month, preserving their existing totals.
 
 Expand **Saved invoices** to search invoice names (case-insensitive), filter by month, or browse pages of 20 results ordered by last save. **Open** restores the name, month, and all market entries for viewing, editing, or printing. The URL retains the opened invoice ID so a reload reopens it after authentication. Names can be changed without creating a duplicate. Invoice names and references also appear on the A4 printout. Leaving a modified invoice for another invoice prompts before discarding changes.
 

@@ -1,4 +1,5 @@
 """Monthly quota reports, ported from spdi-ca and scoped to the active Calling Tree."""
+from api.market_names import market_name
 import base64
 import binascii
 import calendar
@@ -273,12 +274,12 @@ def report_data():
         imports = conn.execute('''select source_id,report_date,status,loaded_at from public.sales_imports
             where report_date between %s and %s''', (month, end)).fetchall()
         catalog = source_catalog(conn)
-    goals = [g for g in goals if g['dealer'] in sales.COLORS]
+    goals = [{**g, 'market': market_name(g['market'])} for g in goals if g['dealer'] in sales.COLORS]
     actuals = sales.restrict_to_roster(sales.aggregate(raw), roster, catalog, imports, month, end)
     if dealer:
         goals = [g for g in goals if g['dealer'] == dealer]
     markets = sorted({g['market'] for g in goals})
-    market = request.args.get('market', '')
+    market = market_name(request.args.get('market', ''))
     if market:
         goals = [g for g in goals if g['market'] == market]
     stores = [{'id': g['dealer'] + ':' + g['store_id'], 'name': g['store'], 'dealer': g['dealer']} for g in sorted(goals, key=lambda g: (g['store'],g['dealer']))]

@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from api.sheet_types import compliance, sheet_table, report_columns, CHECK_FIELDS, CHECK_COLORS, CAMERA_OFFLINE
 from api.portal import PortalError, body, require_user
-from api.account_scope import dealer_scope
+from api.account_scope import dealer_scope, SCOPED_STORES
 
 NUMBER_FORMATS = {'auto','text','number','currency','percent','date','time'}
 FONT_FAMILIES = {'Arial','Calibri','Aptos','Cambria','Times New Roman','Georgia','Verdana','Tahoma','Trebuchet MS','Segoe UI','Courier New','Consolas'}
@@ -237,8 +237,9 @@ def live_revision():
     from api import store_hours as sh
     with sh.connect() as conn:
         if dealer_scope() is not None:
-            return str(conn.execute(f'select max(recorded_at) as revision from {sheet_table("versions")} where dealer=any(%s)',
-                                    (list(dealer_scope()),)).fetchone()['revision'])
+            pairs = sorted(SCOPED_STORES)
+            return str(conn.execute(f'select max(recorded_at) as revision from {sheet_table("versions")} where (dealer,store_id) in ((%s,%s),(%s,%s))',
+                                    tuple(value for pair in pairs for value in pair)).fetchone()['revision'])
         return str(conn.execute(f'select revision from {sheet_table("live_revision")} where id=true').fetchone()['revision'])
 
 

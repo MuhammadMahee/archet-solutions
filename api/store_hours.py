@@ -1,4 +1,5 @@
 """Store opening/closing reviews and inclusive RT-POS time-punch imports."""
+from api.market_names import market_name, market_aliases
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import csv
@@ -395,6 +396,7 @@ def build_rows(roster, punches, reviews, imports, start, end, manual_employees=(
                 row.update(evaluate(row))
                 row['source_values'].update({k: row[k] for k in ('store_status','opening_status','closing_status','chargeback')})
                 row.update(overrides)
+                row['market'] = market_name(row['market'])
                 rows.append(row)
                 if len(rows) > 20000:
                     raise PortalError('Select a shorter date range or fewer stores (up to 20,000 employee rows).')
@@ -414,7 +416,7 @@ def report_range():
 
 def report_data(start, end):
     with connect() as conn:
-        roster = scoped_rows(roster_with_schedules(conn))
+        roster = [{**r, 'market': market_name(r['market'])} for r in scoped_rows(roster_with_schedules(conn))]
         reviews = conn.execute(f'select * from {sheet_table("reviews")} where report_date between %s and %s', (start, end)).fetchall()
         employee_reviews = conn.execute(f"""select * from {sheet_table('employee_reviews')} where
             report_date between %s and %s or cell_overrides->>'date' between %s and %s""",
@@ -436,13 +438,14 @@ def report_data(start, end):
     manual = scoped_rows(manual)
     imports = scoped_rows(imports, 'source_id', SOURCES)
     dealer, market, sid = (request.args.get(k, '') for k in ('dealer', 'market', 'store'))
+    market = market_name(market)
     candidates = [s for s in roster if not dealer or s['dealer'] == dealer]
     identities = {(s['dealer'],s['store_id']) for s in candidates}
     corrections = [r for r in employee_reviews if (r['dealer'],r['store_id']) in identities and
                    start.isoformat() <= (r.get('cell_overrides') or {}).get('date',r['report_date'].isoformat()) <= end.isoformat()]
     markets = sorted({s['market'] for s in candidates} |
-                     {r['cell_overrides']['market'] for r in corrections if 'market' in (r.get('cell_overrides') or {})})
-    corrected_markets = {(r['dealer'],r['store_id']) for r in corrections if (r.get('cell_overrides') or {}).get('market') == market}
+                     {market_name(r['cell_overrides']['market']) for r in corrections if 'market' in (r.get('cell_overrides') or {})})
+    corrected_markets = {(r['dealer'],r['store_id']) for r in corrections if market_name((r.get('cell_overrides') or {}).get('market')) == market}
     candidates = [s for s in candidates if not market or s['market']==market or (s['dealer'],s['store_id']) in corrected_markets]
     store_names = {s['dealer']+':'+s['store_id']:s['store'] for s in candidates}
     for review in corrections:
@@ -803,8 +806,8 @@ def version_history(start, end):
         value = request.args.get(parameter, '')
         if value:
             if column == 'market':
-                clauses.append("(kind='sheet' or market=%s or before_data->'cell_overrides'->>'market'=%s or after_data->'cell_overrides'->>'market'=%s)")
-                args.extend([value] * 3)
+                clauses.append("(kind='sheet' or market=any(%s) or before_data->'cell_overrides'->>'market'=any(%s) or after_data->'cell_overrides'->>'market'=any(%s))")
+                args.extend([market_aliases(value)] * 3)
             else:
                 clauses.append('(' + column + "=%s or kind='sheet')")
                 args.append(value)

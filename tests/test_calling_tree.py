@@ -16,6 +16,9 @@ from test_portal import store,client,login,write
     ('SPDI CALI 2','CA','95350','America/Los_Angeles'),
     (' Utah ','CA','-','America/Denver'),
     ('NEW MEXICO','NM','87107','America/Denver'),
+    ('EL PASO','TX','79901','America/Denver'),
+    ('OKLAHOMA','OK','-','America/Chicago'),
+    ('SPDI MIDWEST','IL','60609','America/Chicago'),
     ('DALLAS','TX','-','America/Chicago'),
     ('HOUSTON','TX','77598','America/Chicago'),
     ('CHICAGO','IL','-','America/Chicago'),
@@ -169,3 +172,10 @@ def test_missing_reports_and_unknown_ids_do_not_claim_zero_sales():
 def test_no_calling_tree_means_no_sales_exposure():
     day=date(2026,9,26)
     assert sales.restrict_to_roster([{'dealer':'Connect','store_id':'S1'}],[],{},[],day,day)==[]
+
+
+def test_december_manual_dealers():
+    _, rows = calling_tree.parse_workbook(workbook([
+        ['Gas Station','WB-80afa3d29cbc80b2b7957e05','Oklahoma','GAS STATION 1'],
+        ['MONSOON','WB-4b84b88d70ae6d441e71e234','Oklahoma','EUFLORA']]))
+    assert [r['dealer'] for r in rows] == ['Gas Station','MONSOON']

@@ -124,7 +124,7 @@
   function dirty(){
     if(!drafts.size)conflicts.clear();resolveButton.hidden=!conflicts.size;
     $('sheet-save').disabled=saving||loading||!drafts.size;
-    $('sheet-save-state').textContent=user?.read_only?'View only ? SRH':loading?'Loading...':saving?'Saving...':saveFailed?'Not saved - retry':drafts.size?'Waiting to autosave...':'All changes saved';
+    $('sheet-save-state').textContent=user?.read_only?'View only':loading?'Loading...':saving?'Saving...':saveFailed?'Not saved - retry':drafts.size?'Waiting to autosave...':'All changes saved';
     $('sheet-save-state').classList.toggle('is-error',saveFailed);
   }
   function scheduleAutosave(){
@@ -136,7 +136,7 @@
     $('sheet-period-button').textContent=start===end?start:`${start} to ${end}`;
     const url=new URL(location.href);url.searchParams.set('start',start);url.searchParams.set('end',end);window.history.replaceState(null,'',url);
   }
-  function options(id,values,label){const el=$(id),selected=el.value;if(id==='sheet-dealer'&&user?.dealer_access){el.replaceChildren(...values.map(v=>new Option(v.name,v.id)));el.value=user.dealer_access[0];return;}el.replaceChildren(new Option(label,''));for(const v of values)el.add(new Option(typeof v==='string'?v:v.name,typeof v==='string'?v:v.id));el.value=selected;}
+  function options(id,values,label){const el=$(id),selected=el.value;el.replaceChildren(new Option(label,''));for(const v of values)el.add(new Option(typeof v==='string'?v:v.name,typeof v==='string'?v:v.id));el.value=selected;}
   function applyFilters({preservePage=false,refresh=true}={}){
     const search=$('sheet-search').value.trim().toLowerCase();
     rows=(data?.rows||[]).filter(original=>{const row=current(original);return (!search||columns.some(([k])=>rawText(row[k]).toLowerCase().includes(search)))&&Object.entries(filterRules).every(([k,rule])=>rawText(row[k]).toLowerCase().includes((rule.contains||'').toLowerCase())&&(!rule.values||rule.values.includes(rawText(row[k]))));});
@@ -465,7 +465,7 @@
       if(!['sheet-zoom','sheet-filter-toggle'].includes(el.id))el.disabled=readOnly;
     });
     $('sheet-menu').querySelectorAll('button').forEach(el=>{el.hidden=readOnly&&['Insert','Format','Help'].includes(el.textContent);});
-    if(readOnly){$('sheet-dealer').replaceChildren(new Option('SRH','SRH'));$('sheet-market').value='';$('sheet-store').value='';}
+    if(readOnly){$('sheet-dealer').replaceChildren(new Option('All assigned stores','')); $('sheet-market').value='';$('sheet-store').value='';}
   }
   async function enter(person){user=person;if(user.must_change_password||user.rest_mode||(person.page_access&&!person.page_access.includes(sheetPage))){user=null;location.replace('/internal#settings');return;}$('sheet-login').hidden=true;root.hidden=false;applyReadOnly();$('sheet-account').textContent=(person.display_name||person.username||'U').slice(0,1).toUpperCase();await load();}
   $('sheet-account').onclick=async()=>{if(!await save())return;await api('logout','POST',{});location.reload();};

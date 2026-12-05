@@ -1,4 +1,5 @@
 """Bounded, parallel RT-POS imports and authenticated sales reporting."""
+from api.market_names import market_name
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -347,7 +348,7 @@ def restrict_to_roster(rows, roster, catalog, imports, start, end):
             out.update(stale=False,no_activity=available)
         else:
             out=dict(out)
-        out.update(dealer=store['dealer'],store_id=store['store_id'],market=store['market'],
+        out.update(dealer=store['dealer'],store_id=store['store_id'],market=market_name(store['market']),
                    store=store['store'],incomplete=not available,unmatched=not bool(sources))
         result.append(out)
     return sorted(result,key=lambda r:(r['dealer'],r['market'],r['store']))
@@ -397,7 +398,7 @@ def report_data(start, end, filters=None):
     if dealer:
         rows = [r for r in rows if r['dealer'] == dealer]
     markets = sorted({r['market'] for r in rows})
-    market, store_id = filters.get('market', ''), filters.get('store', '')
+    market, store_id = market_name(filters.get('market', '')), filters.get('store', '')
     if market:
         rows = [r for r in rows if r['market'] == market]
     stores = [{'id': r['dealer'] + ':' + r['store_id'], 'name': r['store']} for r in rows]

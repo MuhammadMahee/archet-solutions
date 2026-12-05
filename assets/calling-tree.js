@@ -40,7 +40,7 @@
   }
   function filters(){const selected=el('dealer').value;el('dealer').replaceChildren(new Option('All Dealers',''),...([...new Set((preview?preview.rows:active).map(r=>r.dealer))].sort().map(v=>new Option(v,v))));el('dealer').value=[...el('dealer').options].some(o=>o.value===selected)?selected:'';draw();}
   async function load(){
-    const id=++sequence;el('upload').hidden=currentUser?.role!=='admin';message('');
+    const id=++sequence;el('upload').hidden=currentUser?.role!=='admin'||currentUser?.read_only;message('');
     const result=await api('calling-tree');if(id!==sequence||!currentUser)return;
     active=result.rows;version=result.active;filters();
   }

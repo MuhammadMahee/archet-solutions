@@ -8,6 +8,7 @@ import re
 from uuid import UUID
 from zipfile import ZipFile, BadZipFile
 from api.store_names import store_name
+from api.account_scope import scoped_rows
 
 from flask import request, jsonify, g
 from openpyxl import load_workbook
@@ -29,7 +30,7 @@ ALIASES = {'connect':'Connect','california':'California','spdica':'California',
            'srh':'SRH','supreme':'SRH','amq':'AMQ','arm':'ARM',
            'arm1':'AMQ','arm2':'ARM','armwireless':'ARM','dfwireless':'AMQ',
            'arbf':'ARBF','arbfwirelessmetro':'ARBF','arbfwireless':'ARBF',
-           'magic':'MAGIC','smokemagic':'MAGIC'}
+           'magic':'MAGIC','smokemagic':'MAGIC','gasstation':'Gas Station','monsoon':'MONSOON'}
 DEALERS = {'connect':'Connect','california':'California','srh':'SRH','arm1':'AMQ','arm2':'ARM','arbf':'ARBF'}
 
 
@@ -91,6 +92,8 @@ def parse_workbook(data, worksheet=''):
                 raise PortalError(f'Row {idx}: Dealer, Store ID, Market and Store Name cannot be empty.')
             alias=re.sub(r'[^a-z0-9]','',mapped['original_dealer'].lower())
             dealer=ALIASES.get(alias)
+            if mapped['original_dealer']=='-' and mapped['carrier'].casefold()=='gas station':
+                dealer='Gas Station'
             if not dealer:
                 raise PortalError(f'Row {idx}: unknown dealer. Use Connect, California, ARM or ARBF.')
             if not active_dealer(dealer):
@@ -136,7 +139,9 @@ def market_time_zone(row):
         'RENO':'America/Los_Angeles', 'CALI':'America/Los_Angeles',
         'CALIFORNIA':'America/Los_Angeles', 'SPDI CALI 1':'America/Los_Angeles',
         'SPDI CALI 2':'America/Los_Angeles',
-        'UTAH':'America/Denver', 'NEW MEXICO':'America/Denver',
+        'UTAH':'America/Denver', 'NEW MEXICO':'America/Denver', 'EL PASO':'America/Denver',
+        'OKLAHOMA':'America/Chicago', 'SPDI MIDWEST':'America/Chicago',
+        'SPDI TECH':'America/Chicago', 'SPDI VENTURES':'America/Chicago',
         'DALLAS':'America/Chicago', 'HOUSTON':'America/Chicago',
         'CHICAGO':'America/Chicago', 'LOUISANA':'America/Chicago',
         'LOUISIANA':'America/Chicago',
@@ -148,7 +153,7 @@ def market_time_zone(row):
     state=str(row.get('state') or '').strip().upper()
     # Only use states wholly in one zone. Texas and Nevada span time zones.
     states={'CA':'America/Los_Angeles', 'UT':'America/Denver', 'NM':'America/Denver',
-            'IL':'America/Chicago', 'LA':'America/Chicago', 'OH':'America/New_York'}
+            'IL':'America/Chicago', 'OK':'America/Chicago', 'LA':'America/Chicago', 'OH':'America/New_York'}
     if state in states:
         return states[state]
     # The generic TOTAL market's Dallas/Fort Worth stores have 75xxx/76xxx ZIPs.
@@ -168,7 +173,7 @@ def register_calling_tree(app,connect):
     @require_user()
     def get_tree():
         with connect() as conn:
-            rows=active_roster(conn)
+            rows=scoped_rows(active_roster(conn))
             catalog=source_catalog(conn)
         first=rows[0] if rows else None
         return jsonify(rows=describe_rows(rows,catalog),
