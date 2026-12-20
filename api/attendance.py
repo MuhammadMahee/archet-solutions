@@ -1,13 +1,16 @@
 """Team attendance: admins and members can manage attendance for the whole team."""
 from calendar import monthrange
-from datetime import date
+from datetime import date, datetime
+from io import BytesIO
 import re
 
-from flask import g, jsonify, request
+from flask import g, jsonify, request, send_file
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
 from api.portal import PortalError, body, require_user, valid_id
-from api.sales import connect, today
+from api.sales import CENTRAL, connect, today
 
-STATUSES = {'present': 'Present', 'absent': 'Absent', 'weekly_off': 'Weekly Off', 'half_day': 'Half Day'}
+STATUSES = {'present': 'Present', 'absent': 'Absent', 'weekly_off': 'Weekly Off', 'half_day': 'Half Day', 'late': 'Late'}
 
 
 def target_user(user, requested=None):
@@ -58,7 +61,63 @@ def read_report(user, month, requested=None):
     for row in rows:
         counts[row['status']] += 1
     return dict(rows=[record_view(row) for row in rows], counts=counts, month=month,
-                present_days=counts['present'] + counts['half_day'] * 0.5)
+                present_days=counts['present'] + counts['late'] + counts['half_day'] * 0.5)
+
+
+def workbook_bytes(data, filtered=False):
+    book = Workbook()
+    detail = book.active
+    detail.title = 'Detailed'
+    summary = book.create_sheet('Summary')
+    detail_headers = ['Date', 'Team member', 'Username', 'Status', 'Last updated by', 'Last updated (Central)', 'Revision']
+    summary_headers = ['Team member', 'Username', *STATUSES.values(), 'Saved entries', 'Present days']
+    for sheet, headers in ((detail, detail_headers), (summary, summary_headers)):
+        sheet.append(['ARCHET SOLUTIONS | Attendance'])
+        sheet.append(['Month', data['month'], 'Scope', 'Selected team member' if filtered else 'Everyone'])
+        sheet.append(['Saved entries only. Unmarked dates are excluded. Present/Late = 1 day; Half Day = 0.5 day.'])
+        sheet.append(headers)
+        sheet.freeze_panes = 'C5'
+        sheet.sheet_view.showGridLines = False
+        sheet.row_dimensions[1].height = 28
+        sheet.row_dimensions[4].height = 26
+    people = {}
+    for row in data['rows']:
+        detail.append([date.fromisoformat(row['attendance_date']), row['display_name'], row['username'],
+                       STATUSES[row['status']], row['updated_by_name'],
+                       datetime.fromisoformat(row['updated_at']).astimezone(CENTRAL).replace(tzinfo=None), row['revision']])
+        detail.cell(detail.max_row, 1).number_format = 'mmm d, yyyy'
+        detail.cell(detail.max_row, 6).number_format = 'mmm d, yyyy h:mm AM/PM'
+        person = people.setdefault(row['user_id'], dict(name=row['display_name'], username=row['username'],
+                                                       counts=dict.fromkeys(STATUSES, 0)))
+        person['counts'][row['status']] += 1
+    for person in sorted(people.values(), key=lambda item: (item['name'].casefold(), item['username'].casefold())):
+        counts = person['counts']
+        summary.append([person['name'], person['username'], *counts.values(), sum(counts.values()),
+                        counts['present'] + counts['late'] + counts['half_day'] * 0.5])
+    summary.auto_filter.ref = f'A4:I{summary.max_row}'
+    summary.append(['TOTAL', '', *data['counts'].values(), len(data['rows']), data['present_days']])
+    detail.auto_filter.ref = f'A4:G{detail.max_row}'
+    for sheet, widths in ((detail, [18, 28, 24, 18, 28, 29, 12]), (summary, [28, 24, 14, 14, 16, 14, 14, 18, 18])):
+        for row in sheet:
+            for cell in row:
+                # User-controlled names must remain text, never Excel formulas.
+                if isinstance(cell.value, str):
+                    cell.data_type = 's'
+                cell.font = Font(name='Calibri', size=11, color='143C52')
+                cell.alignment = Alignment(vertical='center')
+                if cell.row == 4 or (sheet == summary and cell.row == sheet.max_row):
+                    cell.fill = PatternFill('solid', fgColor='087F8C')
+                    cell.font = Font(name='Calibri', size=11, bold=True, color='FFFFFF')
+                elif cell.row > 4 and cell.row % 2:
+                    cell.fill = PatternFill('solid', fgColor='EAF6FC')
+        sheet['A1'].font = Font(name='Calibri', size=16, bold=True, color='087F8C')
+        sheet['A3'].font = Font(name='Calibri', size=10, italic=True, color='617585')
+        for col, width in enumerate(widths, 1):
+            sheet.column_dimensions[sheet.cell(4, col).column_letter].width = width
+    result = BytesIO()
+    book.save(result)
+    result.seek(0)
+    return result
 
 
 def save_attendance(user, payload):
@@ -66,7 +125,7 @@ def save_attendance(user, payload):
     day = attendance_date(payload.get('date'))
     status, revision = payload.get('status'), payload.get('revision')
     if not isinstance(status, str) or status not in STATUSES:
-        raise PortalError('Choose Present, Absent, Weekly Off, or Half Day.')
+        raise PortalError('Choose Present, Absent, Weekly Off, Half Day, or Late.')
     if type(revision) is not int or revision < 0 or revision >= 2147483647:
         raise PortalError('Reload the attendance entry before saving.')
     with connect() as conn:
@@ -98,7 +157,7 @@ def register_attendance(app):
             people = conn.execute('''select id,display_name,username,active from public.portal_users
                 order by active desc,lower(display_name),id''').fetchall()
         return jsonify(people=[{**p, 'id': str(p['id'])} for p in people], today=today().isoformat(),
-                       can_manage_all=True)
+                       can_manage_all=True, can_export=g.portal_user['role'] == 'admin')
 
     @app.get('/api/internal/attendance/entry')
     @require_user()
@@ -114,6 +173,16 @@ def register_attendance(app):
     @require_user()
     def attendance_report():
         return jsonify(read_report(g.portal_user, request.args.get('month', today().strftime('%Y-%m')), request.args.get('user_id')))
+
+    @app.get('/api/internal/attendance/export')
+    @require_user(admin=True)
+    def attendance_export():
+        month = request.args.get('month', today().strftime('%Y-%m'))
+        requested = request.args.get('user_id')
+        data = read_report(g.portal_user, month, requested)
+        return send_file(workbook_bytes(data, filtered=bool(requested)), as_attachment=True,
+                         download_name=f'archet-attendance-{month}.xlsx',
+                         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
     @app.post('/api/internal/attendance')
     @require_user()

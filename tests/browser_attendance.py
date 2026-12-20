@@ -2,6 +2,7 @@
 import logging
 import os
 from pathlib import Path
+from openpyxl import load_workbook
 import sys
 from threading import Thread
 
@@ -47,14 +48,24 @@ def main():
                 expect(page.locator('#attendance-message')).to_have_text('Attendance saved.',timeout=20000)
                 expect(page.locator('#attendance-report-message')).to_be_empty(timeout=20000)
 
+            def choose(control, name):
+                page.locator('#'+control+'-trigger').click()
+                menu = page.locator('#'+control+'-menu')
+                menu.get_by_role('combobox').fill(name)
+                menu.get_by_role('option', name=name+' (@'+name+')', exact=True).click()
+                expect(menu).to_be_hidden()
+
             login('OtherAdmin')
-            page.locator('#attendance-person').select_option(fake.member['id'])
+            expect(page.locator('#attendance-excel')).to_be_visible()
+            choose('attendance-person', 'Member')
             expect(page.locator('#attendance-save')).to_be_enabled(timeout=20000)
             save('present')
             save('half_day')
             page.locator('#logout').click()
             expect(page.locator('#login')).to_be_visible()
             login('Member')
+            expect(page.locator('#attendance-excel')).to_be_hidden()
+            assert page.request.get(origin+'/api/internal/attendance/export').status == 403
             expect(page.locator('.nav [data-page="attendance"]')).to_be_visible()
             expect(page.locator('.attendance-entry')).to_be_visible()
             expect(page.locator('#attendance-person')).to_be_enabled()
@@ -64,7 +75,7 @@ def main():
             expect(page.locator('#page-attendance thead th:last-child')).to_be_visible()
             expect(page.locator('#attendance-rows tr')).to_have_count(1)
             expect(page.locator('#attendance-total')).to_contain_text('0.5 present days')
-            page.locator('#attendance-person').select_option(fake.admin['id'])
+            choose('attendance-person', 'OtherAdmin')
             expect(page.locator('#attendance-entry-state')).to_contain_text('Not marked',timeout=20000)
             save('present')
             expect(page.locator('#attendance-rows tr')).to_have_count(2)
@@ -75,7 +86,7 @@ def main():
             page.reload()
             expect(page.locator('#attendance-total')).to_contain_text('1.5 present days',timeout=20000)
             expect(page.locator('.attendance-entry')).to_be_visible()
-            page.locator('#attendance-report-person').select_option(fake.admin['id'])
+            choose('attendance-report-person', 'OtherAdmin')
             expect(page.locator('#attendance-rows tr')).to_have_count(1,timeout=20000)
             expect(page.locator('#attendance-rows')).to_contain_text('Member')
             page.screenshot(path=str(artifacts/'attendance-member-desktop.png'),full_page=True)
@@ -85,7 +96,7 @@ def main():
             expect(page.locator('#attendance-person')).to_be_enabled()
             expect(page.locator('#attendance-person option')).to_have_count(3)
             expect(page.locator('#attendance-report-person-label')).to_be_visible()
-            page.locator('#attendance-person').select_option(fake.member['id'])
+            choose('attendance-person', 'Member')
             expect(page.locator('#attendance-entry-state')).to_have_text('Saved: Half Day',timeout=20000)
             save('weekly_off')
             expect(page.locator('#attendance-rows')).to_contain_text('OtherAdmin')
@@ -101,14 +112,38 @@ def main():
             page.locator('#attendance-reload').click()
             expect(page.locator('#attendance-entry-state')).to_have_text('Saved: Present',timeout=20000)
             save('absent')
-            page.locator('#attendance-person').select_option(fake.owner['id'])
+            choose('attendance-person', 'Mahee')
             expect(page.locator('#attendance-entry-state')).to_contain_text('Not marked',timeout=20000)
             save('present')
             expect(page.locator('#attendance-rows tr')).to_have_count(3)
-            page.locator('#attendance-report-person').select_option(fake.member['id'])
+            choose('attendance-report-person', 'Member')
             expect(page.locator('#attendance-rows tr')).to_have_count(1,timeout=20000)
+            expect(page.locator('#attendance-late-note')).to_have_text('If the employee is 15 Mins Late, only then use it.')
+            page.locator('#attendance-rows button').click()
+            expect(page.locator('#attendance-entry-state')).to_have_text('Saved: Absent')
+            save('late')
+            expect(page.locator('#attendance-entry-state')).to_have_text('Saved: Late')
+            expect(page.locator('#attendance-rows .attendance-badge.late')).to_have_text('Late')
+            expect(page.locator('#attendance-total')).to_contain_text('1 present days')
+            page.locator('#attendance-rows button').click()
+            expect(page.locator('[name="attendance-status"][value="late"]')).to_be_checked()
+            expect(page.locator('#attendance-summary div').filter(has_text='Late').locator('strong')).to_have_text('1')
+            expect(page.locator('#attendance-person-trigger')).to_contain_text('Member (@Member)')
+            with page.expect_download() as download_info:
+                page.locator('#attendance-excel').click()
+            download = download_info.value
+            download.save_as(artifacts/download.suggested_filename)
+            book = load_workbook(artifacts/download.suggested_filename)
+            assert book.sheetnames == ['Detailed', 'Summary']
+            assert book['Detailed']['D5'].value == 'Late'
+            assert book['Summary']['I5'].value == 1
+            assert book['Detailed'].max_row == 5
             page.screenshot(path=str(artifacts/'attendance-admin-desktop.png'),full_page=True)
             page.set_viewport_size({'width':390,'height':844})
+            page.locator('#attendance-report-person-trigger').click()
+            expect(page.locator('#attendance-report-person-menu')).to_be_visible()
+            assert page.locator('#attendance-report-person-menu').evaluate('(el) => el.getBoundingClientRect().right <= innerWidth')
+            page.locator('#attendance-report-person-menu').get_by_role('combobox').press('Escape')
             page.screenshot(path=str(artifacts/'attendance-admin-mobile.png'),full_page=True)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile layout overflows'
             assert not errors, errors

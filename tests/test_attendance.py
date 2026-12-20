@@ -1,5 +1,6 @@
 """Attendance permissions and persistence, using only session-local SQL tables."""
 from datetime import date, timedelta
+from io import BytesIO
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -7,6 +8,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 import pytest
+from openpyxl import load_workbook
 
 from api import attendance, index
 from api.portal import PortalError
@@ -24,6 +26,8 @@ def attendance_db(monkeypatch, store):
     migration = (Path(__file__).parents[1]/'supabase/migrations/036_attendance.sql').read_text()
     ddl = migration.split('alter table public.attendance_records enable row level security;')[0]
     conn.execute(ddl.replace('create table public.', 'create temp table pg_temp.').replace('public.', 'pg_temp.'), prepare=False)
+    late_migration = (Path(__file__).parents[1]/'supabase/migrations/038_attendance_late.sql').read_text()
+    conn.execute(late_migration.replace('public.', 'pg_temp.'), prepare=False)
 
     class DB:
         def __enter__(self): return self
@@ -43,7 +47,7 @@ def record(user, **changes):
     return dict(user_id=user['id'], date=attendance.today().isoformat(), status='present', revision=0, **changes)
 
 
-@pytest.mark.parametrize('path', ['attendance/team','attendance/entry','attendance/report'])
+@pytest.mark.parametrize('path', ['attendance/team','attendance/entry','attendance/report','attendance/export'])
 def test_signed_out_reads_denied(client, path):
     assert client.get('/api/internal/' + path).status_code == 401
 
@@ -78,6 +82,7 @@ def test_every_account_has_access_without_page_grants(client, store, attendance_
     assert team.status_code == 200
     assert len(team.json['people']) == 3
     assert team.json['can_manage_all'] is True
+    assert team.json['can_export'] is (username == 'OtherAdmin')
     assert client.get('/api/internal/attendance/report').status_code == 200
 
 
@@ -99,9 +104,9 @@ def test_member_can_create_read_and_edit_someone_else(client, store, attendance_
     assert all(str(row['changed_by']) == store.member['id'] for row in audit)
 
 
-def test_four_statuses_report_counts_and_team_filters(client, store, attendance_db):
+def test_five_statuses_report_counts_and_team_filters(client, store, attendance_db):
     login(client,'OtherAdmin')
-    # Use the first four dates of a completed month to keep monthly assertions stable.
+    # Use the first five dates of a completed month to keep monthly assertions stable.
     month = '2026-01'
     for n, status in enumerate(attendance.STATUSES, 1):
         draft = record(store.member); draft.update(date=f'{month}-{n:02}', status=status)
@@ -111,13 +116,21 @@ def test_four_statuses_report_counts_and_team_filters(client, store, attendance_
     assert write(admin,'attendance',draft).status_code == 200
     member = index.app.test_client(); login(member,'Member')
     report = member.get('/api/internal/attendance/report?month='+month+'&user_id='+store.member['id']).json
-    assert len(report['rows']) == 4 and report['present_days'] == 1.5
+    assert len(report['rows']) == 5 and report['present_days'] == 2.5
     assert report['counts'] == dict.fromkeys(attendance.STATUSES,1)
     assert {row['user_id'] for row in report['rows']} == {store.member['id']}
-    assert len(member.get('/api/internal/attendance/report?month='+month).json['rows']) == 5
-    assert len(admin.get('/api/internal/attendance/report?month='+month).json['rows']) == 5
-    assert len(admin.get('/api/internal/attendance/report?month='+month+'&user_id='+store.member['id']).json['rows']) == 4
+    assert len(member.get('/api/internal/attendance/report?month='+month).json['rows']) == 6
+    assert len(admin.get('/api/internal/attendance/report?month='+month).json['rows']) == 6
+    assert len(admin.get('/api/internal/attendance/report?month='+month+'&user_id='+store.member['id']).json['rows']) == 5
     assert client.get('/api/internal/attendance/report?month=2025-12').json['counts'] == dict.fromkeys(attendance.STATUSES,0)
+    exported = admin.get('/api/internal/attendance/export?month='+month+'&user_id='+store.member['id'])
+    assert exported.status_code == 200
+    book = load_workbook(BytesIO(exported.data))
+    assert book.sheetnames == ['Detailed', 'Summary']
+    assert book['Detailed'].max_row == 9
+    assert {row[2] for row in book['Detailed'].iter_rows(min_row=5, values_only=True)} == {'Member'}
+    assert list(book['Summary'].values)[4] == ('Member', 'Member', 1, 1, 1, 1, 1, 5, 2.5)
+    assert list(book['Summary'].values)[5] == ('TOTAL', None, 1, 1, 1, 1, 1, 5, 2.5)
 
 
 def test_admin_edit_audit_and_stale_revision(client, store, attendance_db):
@@ -187,3 +200,39 @@ def test_member_invalid_write_rejected_before_database_access(client, store, mon
     response = write(client,'attendance',draft)
     assert response.status_code == 400
     assert 'Choose Present' in response.json['message']
+
+
+def test_member_cannot_export_even_with_direct_url(client, store, monkeypatch):
+    def no_report(*args):
+        raise AssertionError('Non-admin reached export data')
+    monkeypatch.setattr(attendance, 'read_report', no_report)
+    login(client, 'Member')
+    assert client.get('/api/internal/attendance/export?month=2026-01').status_code == 403
+
+
+@pytest.mark.parametrize('username', ['Mahee', 'OtherAdmin'])
+def test_admin_can_download_empty_workbook(client, store, monkeypatch, username):
+    def report(user, month, requested):
+        assert month == '2026-01' and requested == store.member['id']
+        return dict(month=month, rows=[], counts=dict.fromkeys(attendance.STATUSES, 0), present_days=0)
+    monkeypatch.setattr(attendance, 'read_report', report)
+    login(client, username)
+    response = client.get('/api/internal/attendance/export?month=2026-01&user_id='+store.member['id'])
+    assert response.status_code == 200
+    assert 'archet-attendance-2026-01.xlsx' in response.headers['Content-Disposition']
+    book = load_workbook(BytesIO(response.data))
+    assert book['Detailed'].max_row == 4
+    assert book['Summary']['I5'].value == 0
+
+
+def test_export_names_are_text_and_summary_groups_by_id():
+    rows = [dict(user_id=str(n), display_name='=1+1', username='@employee'+str(n),
+                 attendance_date='2026-01-01', status=status, updated_by_name='=2+2',
+                 updated_at='2026-01-02T01:00:00+00:00', revision=1)
+            for n, status in enumerate(('late', 'half_day'))]
+    counts = dict.fromkeys(attendance.STATUSES, 0); counts.update(late=1, half_day=1)
+    book = load_workbook(attendance.workbook_bytes(dict(month='2026-01', rows=rows, counts=counts, present_days=1.5)))
+    assert book['Detailed']['B5'].value == '=1+1' and book['Detailed']['B5'].data_type == 's'
+    assert book['Detailed']['E5'].data_type == 's' and book['Summary']['A5'].data_type == 's'
+    assert book['Detailed']['F5'].value.isoformat() == '2026-01-01T19:00:00'
+    assert book['Summary'].max_row == 7 and book['Summary']['I7'].value == 1.5

@@ -104,7 +104,9 @@
               <label><input type="radio" name="attendance-status" value="absent"><span>Absent</span></label>
               <label><input type="radio" name="attendance-status" value="weekly_off"><span>Weekly Off</span></label>
               <label><input type="radio" name="attendance-status" value="half_day"><span>Half Day</span></label>
+              <label><input type="radio" name="attendance-status" value="late" aria-describedby="attendance-late-note"><span>Late</span></label>
             </fieldset>
+            <p id="attendance-late-note" class="muted">If the employee is 15 Mins Late, only then use it.</p>
             <div class="row between"><p id="attendance-entry-state" class="muted" role="status">Loading attendance…</p><button id="attendance-save" class="primary" type="submit" disabled>Save attendance</button></div>
           </fieldset>
           <p id="attendance-message" role="status" aria-live="polite"></p>
@@ -112,7 +114,8 @@
       </div>
       <div class="attendance-report">
         <div class="row between"><div><h2>Attendance report</h2><p class="muted">Saved attendance for the selected month. Unfilled dates remain unmarked.</p></div></div>
-        <form id="attendance-report-filters" class="attendance-inputs"><label>Month<input id="attendance-month" type="month" required></label><label id="attendance-report-person-label" hidden>Team member<select id="attendance-report-person"><option value="">Everyone</option></select></label><button class="subtle" type="submit">Refresh report</button></form>
+        <form id="attendance-report-filters" class="attendance-inputs"><label>Month<input id="attendance-month" type="month" required></label><label id="attendance-report-person-label" hidden>Team member<select id="attendance-report-person"><option value="">Everyone</option></select></label><div class="attendance-report-actions"><button class="primary" type="submit">Refresh report</button><button id="attendance-excel" type="button" hidden disabled title="Download detailed and summarized attendance in one Excel file">Download Excel</button></div></form>
+        <p id="attendance-export-note" class="muted" hidden>Excel includes Detailed and Summary sheets for the selected filters.</p>
         <p id="attendance-report-message" role="status"></p>
         <div id="attendance-summary" class="attendance-summary" aria-label="Attendance totals"></div>
         <p id="attendance-total" class="muted"></p>
