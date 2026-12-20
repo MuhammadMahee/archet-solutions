@@ -46,3 +46,35 @@ html[data-theme=dark] #page-attendance .attendance-inputs input,html[data-theme=
 @media(max-width:1050px){#attendance-report-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-actions{grid-column:1/-1;justify-content:flex-end}}
 @media(max-width:720px){.attendance-entry{padding:16px}.attendance-statuses,.attendance-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-inputs{gap:12px}#attendance-report-filters{padding:16px}.attendance-report-actions button{flex:1}.attendance-statuses label{padding:14px 10px}.attendance-summary{gap:10px}.attendance-summary div{padding:14px}#page-attendance .row.between{gap:16px}}
 @media(max-width:480px){.attendance-inputs,#attendance-report-filters{grid-template-columns:minmax(0,1fr)}}
+
+/* The calendar popup shares the blue searchable dropdown styling. */
+#page-attendance .attendance-date-trigger::after{width:16px;height:16px;border:0;transform:none;background:center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23009fd6' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='3'/%3E%3Cpath d='M7 3v4M17 3v4M3 11h18M8 15h2M14 15h2'/%3E%3C/svg%3E")}
+.attendance-calendar{--cal-text:#143c52;--cal-muted:#617f91;--cal-border:#c4e5f2;--cal-hover:#cfeaf7;--cal-surface:#f2faff;position:fixed;inset:auto;margin:0;padding:16px;border:1px solid #6ad0f2;border-radius:16px;background:linear-gradient(145deg,#f3fbff,#e1f2fa);color:var(--cal-text);box-shadow:0 14px 45px #07587835;font:13px/1.4 Arial,sans-serif;color-scheme:light;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;max-width:calc(100vw - 24px)}
+.attendance-calendar::backdrop{background:#16374d24}
+.attendance-calendar button{font:600 13px/1.3 Arial,sans-serif;min-height:36px;padding:7px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--cal-text);box-shadow:none;cursor:pointer}
+.attendance-calendar button:hover:not(:disabled){background:var(--cal-hover);border-color:#7ecde9}
+.attendance-calendar button:focus-visible{outline:2px solid #00a9e0;outline-offset:1px}
+.attendance-calendar button:disabled{opacity:.35;cursor:default}
+.attendance-calendar-top{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--cal-border);margin-bottom:12px}
+.attendance-calendar-top>span{color:var(--cal-muted);font-size:10px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase}
+.attendance-calendar .attendance-calendar-close{font-size:22px;line-height:1;width:32px;min-height:30px;padding:2px}
+.attendance-calendar-nav{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;gap:6px;margin-bottom:10px}
+.attendance-calendar .attendance-calendar-prev,.attendance-calendar .attendance-calendar-next{font-size:25px;padding:0;background:var(--cal-surface);border-color:var(--cal-border)}
+.attendance-calendar .attendance-calendar-title{font-size:15px;font-weight:700}
+.attendance-calendar .attendance-calendar-title:disabled{opacity:1}
+.attendance-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.attendance-calendar-weekday{padding:8px 0;text-align:center;color:var(--cal-muted);font-size:10px;font-weight:700}
+.attendance-calendar-grid button{min-height:36px;padding:8px 0;font-variant-numeric:tabular-nums}
+.attendance-calendar-grid button.is-other-month{color:var(--cal-muted)}
+.attendance-calendar-grid button[aria-current=date]{border-color:#00a9d6;color:#007da5}
+.attendance-calendar-grid button[aria-pressed=true],.attendance-calendar-grid button[aria-pressed=true]:hover{background:linear-gradient(120deg,#04b7e8,#0072b9);color:#fff;border-color:transparent;box-shadow:0 3px 9px #0080b32b}
+.attendance-calendar-grid.is-months{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 0}
+.attendance-calendar-grid.is-months button{min-height:46px;background:var(--cal-surface);border-color:var(--cal-border)}
+.attendance-calendar-grid.is-months button[aria-pressed=true]{background:linear-gradient(120deg,#04b7e8,#0072b9);border-color:transparent}
+.attendance-calendar-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:10px;border-top:1px solid var(--cal-border)}
+.attendance-calendar .attendance-calendar-today{color:#007ba9;background:var(--cal-surface);border-color:var(--cal-border);padding:8px 12px}
+.attendance-calendar-footer>span{font-size:10px;color:var(--cal-muted);text-align:right}
+html[data-theme=dark] .attendance-calendar{--cal-text:#dce8f4;--cal-muted:#a0b3c8;--cal-border:#34495f;--cal-hover:#253c53;--cal-surface:#102033;background:#142235;border-color:#34495f;color:var(--cal-text);color-scheme:dark}
+html[data-theme=dark] .attendance-calendar-grid button[aria-current=date],html[data-theme=dark] .attendance-calendar .attendance-calendar-today{color:#65d6f2}
+html[data-theme=dark] .attendance-calendar-grid button[aria-pressed=true]{color:#fff}
+@media(max-width:480px){.attendance-calendar-grid button{min-height:38px}}

@@ -6,6 +6,7 @@
   const active = token => token === epoch && currentUser && !currentUser.rest_mode;
   function message(id, text, error = false) { $(id).textContent = text; $(id).classList.toggle('error', error); }
   function clear() {
+    window.attendanceDatePickers.close();
     epoch++; entryRequest++; reportRequest++; initialized = false; revision = null; saving = false; canEdit = false;
     canExport = false; reportQuery = null;
     $('attendance-excel').hidden = true; $('attendance-excel').disabled = true; $('attendance-export-note').hidden = true;
@@ -15,6 +16,7 @@
     ['attendance-message','attendance-report-message','attendance-total','attendance-entry-state'].forEach(id => message(id,''));
     $('attendance-fields').disabled = true; $('attendance-save').disabled = true;
     $('attendance-reload').disabled = false; $('attendance-empty').hidden = true;
+    window.attendanceDatePickers.sync();
   }
   async function loadEntry() {
     if (saving || !canEdit) return;
@@ -76,6 +78,7 @@
     $('attendance-date').max = data.today; $('attendance-date').value = data.today;
     $('attendance-month').value = data.today.slice(0,7);
     $('attendance-fields').disabled = !canEdit; initialized = true;
+    window.attendanceDatePickers.sync();
     await Promise.all([loadEntry(),loadReport()]);
   }
   $('attendance-person').onchange = loadEntry;
@@ -112,7 +115,8 @@
     $('attendance-person').value = button.dataset.attendanceUser;
     $('attendance-person').dispatchEvent(new Event('picker-sync'));
     $('attendance-date').value = button.dataset.attendanceDate;
-    loadEntry(); $('attendance-form').scrollIntoView({block:'center'}); $('attendance-date').focus();
+    window.attendanceDatePickers.sync();
+    loadEntry(); $('attendance-form').scrollIntoView({block:'center'}); window.attendanceDatePickers.focusDate();
   };
   $('attendance-form').onsubmit = async event => {
     event.preventDefault();
@@ -129,6 +133,7 @@
       message('attendance-entry-state','Saved: ' + labels[payload.status]);
       message('attendance-message','Attendance saved.');
       $('attendance-month').value = payload.date.slice(0,7);
+      window.attendanceDatePickers.sync();
       await loadReport();
     } catch (error) {
       if (active(token)) message('attendance-message',error.message,true);

@@ -1,5 +1,6 @@
 """Exercise real attendance APIs/UI against session-local PostgreSQL tables."""
 import logging
+from datetime import date, timedelta
 import os
 from pathlib import Path
 from openpyxl import load_workbook
@@ -56,6 +57,43 @@ def main():
                 expect(menu).to_be_hidden()
 
             login('OtherAdmin')
+            current_day = page.locator('#attendance-date').input_value()
+            yesterday = (date.fromisoformat(current_day)-timedelta(days=1)).isoformat()
+            date_popup = page.locator('#attendance-date-calendar')
+            month_popup = page.locator('#attendance-month-calendar')
+            page.locator('#attendance-date-trigger').click()
+            expect(date_popup).to_be_visible()
+            expect(date_popup.get_by_role('button', name='Next month', exact=True)).to_be_disabled()
+            tomorrow = (date.fromisoformat(current_day)+timedelta(days=1)).isoformat()
+            if date_popup.locator('[data-date="'+tomorrow+'"]').count():
+                expect(date_popup.locator('[data-date="'+tomorrow+'"]')).to_be_disabled()
+            page.screenshot(path=str(artifacts/'attendance-date-calendar-desktop.png'),full_page=True)
+            page.keyboard.press('ArrowLeft')
+            page.keyboard.press('Enter')
+            expect(date_popup).to_be_hidden()
+            expect(page.locator('#attendance-date')).to_have_value(yesterday)
+            expect(page.locator('#attendance-entry-state')).to_contain_text('Not marked',timeout=20000)
+            page.locator('#attendance-date-trigger').click()
+            date_popup.get_by_role('button', name='Today', exact=True).click()
+            expect(page.locator('#attendance-date')).to_have_value(current_day)
+            expect(page.locator('#attendance-date-trigger')).to_be_focused()
+            page.locator('#attendance-date-trigger').click()
+            date_popup.locator('.attendance-calendar-title').click()
+            expect(date_popup.locator('.attendance-calendar-grid')).to_have_class('attendance-calendar-grid is-months')
+            date_popup.locator('[data-date="'+current_day[:7]+'"]').click()
+            expect(date_popup.locator('[data-date="'+current_day+'"][aria-pressed=true]')).to_be_visible()
+            page.keyboard.press('Escape')
+            page.locator('#attendance-month-trigger').click()
+            expect(month_popup).to_be_visible()
+            month_popup.get_by_role('button', name='Previous year', exact=True).click()
+            month_popup.locator('[data-date="'+str(int(current_day[:4])-1)+'-'+current_day[5:7]+'"]').click()
+            expect(page.locator('#attendance-month')).to_have_value(str(int(current_day[:4])-1)+'-'+current_day[5:7])
+            expect(page.locator('#attendance-rows tr')).to_have_count(0)
+            page.locator('#attendance-month-trigger').click()
+            page.screenshot(path=str(artifacts/'attendance-month-calendar-desktop.png'),full_page=True)
+            month_popup.get_by_role('button', name='This month', exact=True).click()
+            expect(page.locator('#attendance-month')).to_have_value(current_day[:7])
+            expect(page.locator('#attendance-report-message')).to_be_empty(timeout=20000)
             expect(page.locator('#attendance-excel')).to_be_visible()
             choose('attendance-person', 'Member')
             expect(page.locator('#attendance-save')).to_be_enabled(timeout=20000)
@@ -145,6 +183,20 @@ def main():
             assert page.locator('#attendance-report-person-menu').evaluate('(el) => el.getBoundingClientRect().right <= innerWidth')
             page.locator('#attendance-report-person-menu').get_by_role('combobox').press('Escape')
             page.screenshot(path=str(artifacts/'attendance-admin-mobile.png'),full_page=True)
+            for control in ('attendance-date', 'attendance-month'):
+                page.locator('#'+control+'-trigger').click()
+                calendar = page.locator('#'+control+'-calendar')
+                expect(calendar).to_be_visible()
+                assert calendar.evaluate('(el) => { const r=el.getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight; }')
+                page.screenshot(path=str(artifacts/(control+'-mobile.png')),full_page=True)
+                page.keyboard.press('Escape')
+                expect(calendar).to_be_hidden()
+                expect(page.locator('#'+control+'-trigger')).to_be_focused()
+            page.get_by_role('button', name='Switch to dark mode', exact=True).click()
+            page.locator('#attendance-date-trigger').click()
+            expect(date_popup).to_be_visible()
+            page.screenshot(path=str(artifacts/'attendance-calendar-dark.png'),full_page=True)
+            page.keyboard.press('Escape')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile layout overflows'
             assert not errors, errors
             browser.close()
