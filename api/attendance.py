@@ -55,7 +55,7 @@ def read_report(user, month, requested=None):
             a.status,a.revision,a.updated_at,editor.display_name as updated_by_name
             from public.attendance_records a join public.portal_users u on u.id=a.user_id
             join public.portal_users editor on editor.id=a.updated_by
-            where a.attendance_date between %s and %s and (%s::uuid is null or a.user_id=%s::uuid)
+            where u.active=true and a.attendance_date between %s and %s and (%s::uuid is null or a.user_id=%s::uuid)
             order by a.attendance_date desc,lower(u.display_name),u.id''', (start, end, uid, uid)).fetchall()
     counts = {status: 0 for status in STATUSES}
     for row in rows:
@@ -132,9 +132,11 @@ def save_attendance(user, payload):
         with conn.transaction():
             # Serialize first inserts too, so stale forms cannot overwrite another editor.
             conn.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', (f'attendance:{uid}:{day}',))
-            person = conn.execute('select id,active from public.portal_users where id=%s', (uid,)).fetchone()
+            person = conn.execute('select id,active from public.portal_users where id=%s for share', (uid,)).fetchone()
             if not person:
                 raise PortalError('Team member not found.', 404)
+            if not person['active']:
+                raise PortalError('Team member is inactive. Choose an active team member.')
             prior = conn.execute('select status,revision from public.attendance_records where user_id=%s and attendance_date=%s', (uid, day)).fetchone()
             if (prior['revision'] if prior else 0) != revision:
                 raise PortalError('Attendance changed since you opened it. Reload the entry and try again.', 409)
@@ -155,7 +157,7 @@ def register_attendance(app):
     def attendance_team():
         with connect() as conn:
             people = conn.execute('''select id,display_name,username,active from public.portal_users
-                order by active desc,lower(display_name),id''').fetchall()
+                where active=true order by lower(display_name),id''').fetchall()
         return jsonify(people=[{**p, 'id': str(p['id'])} for p in people], today=today().isoformat(),
                        can_manage_all=True, can_export=g.portal_user['role'] == 'admin')
 
@@ -165,8 +167,9 @@ def register_attendance(app):
         uid = target_user(g.portal_user, request.args.get('user_id'))
         day = attendance_date(request.args.get('date'))
         with connect() as conn:
-            row = conn.execute('''select user_id,attendance_date,status,revision,updated_at
-                from public.attendance_records where user_id=%s and attendance_date=%s''', (uid, day)).fetchone()
+            row = conn.execute('''select a.user_id,a.attendance_date,a.status,a.revision,a.updated_at
+                from public.attendance_records a join public.portal_users u on u.id=a.user_id
+                where u.active=true and a.user_id=%s and a.attendance_date=%s''', (uid, day)).fetchone()
         return jsonify(entry=record_view(row) if row else None)
 
     @app.get('/api/internal/attendance/report')

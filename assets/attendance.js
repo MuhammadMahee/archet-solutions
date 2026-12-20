@@ -70,7 +70,7 @@
     $('attendance-form').closest('.attendance-entry').hidden = !canEdit;
     document.querySelector('#page-attendance thead th:last-child').hidden = !canEdit;
     $('attendance-access').textContent = canEdit ? 'Manage attendance for anyone on your team and review the monthly report.' : 'View attendance and monthly reports.';
-    const options = data.people.map(person => '<option value="' + escapeHTML(person.id) + '">' + escapeHTML(person.display_name) + ' (@' + escapeHTML(person.username) + ')' + (person.active ? '' : ' — Inactive') + '</option>').join('');
+    const options = data.people.map(person => '<option value="' + escapeHTML(person.id) + '">' + escapeHTML(person.display_name) + ' (@' + escapeHTML(person.username) + ')</option>').join('');
     $('attendance-person').innerHTML = options; $('attendance-person').value = currentUser.id;
     $('attendance-person').disabled = !data.can_manage_all;
     $('attendance-report-person').innerHTML = '<option value="">Everyone</option>' + options;

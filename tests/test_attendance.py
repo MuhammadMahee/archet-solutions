@@ -166,7 +166,42 @@ def test_missing_and_inactive_accounts(client, store, attendance_db, username):
     draft = record(store.member); draft['user_id'] = str(uuid4())
     assert write(client,'attendance',draft).status_code == 404
     attendance_db.execute('update public.portal_users set active=false where id=%s',(store.member['id'],))
-    assert write(client,'attendance',record(store.member)).status_code == 200
+    response = write(client,'attendance',record(store.member))
+    assert response.status_code == 400
+    assert 'inactive' in response.json['message']
+    assert attendance_db.execute('select count(*) as n from public.attendance_records').fetchone()['n'] == 0
+
+
+def test_inactive_users_excluded_without_removing_history(client, store, attendance_db):
+    login(client, 'OtherAdmin')
+    for person in (store.owner, store.member):
+        assert write(client, 'attendance', record(person)).status_code == 200
+    attendance_db.execute('update public.portal_users set active=false where id=%s', (store.owner['id'],))
+    team = client.get('/api/internal/attendance/team').json['people']
+    assert {person['id'] for person in team} == {store.member['id'], store.admin['id']}
+    entry = client.get('/api/internal/attendance/entry?user_id='+store.owner['id']+'&date='+attendance.today().isoformat())
+    assert entry.json['entry'] is None
+    stale = record(store.owner); stale.update(status='late', revision=1)
+    assert write(client, 'attendance', stale).status_code == 400
+    report = client.get('/api/internal/attendance/report').json
+    assert [row['user_id'] for row in report['rows']] == [store.member['id']]
+    assert report['counts']['present'] == 1 and report['present_days'] == 1
+    filtered = client.get('/api/internal/attendance/report?user_id='+store.owner['id']).json
+    assert filtered['rows'] == [] and filtered['present_days'] == 0
+    assert filtered['counts'] == dict.fromkeys(attendance.STATUSES, 0)
+    for query, expected_entries in (('', 1), ('?user_id='+store.owner['id'], 0)):
+        response = client.get('/api/internal/attendance/export'+query)
+        assert response.status_code == 200
+        book = load_workbook(BytesIO(response.data))
+        assert book['Detailed'].max_row == 4 + expected_entries
+        assert book['Summary'].cell(book['Summary'].max_row, 8).value == expected_entries
+        assert 'Mahee' not in str(list(book['Detailed'].values))
+    assert attendance_db.execute('select count(*) as n from public.attendance_records').fetchone()['n'] == 2
+    assert attendance_db.execute('select count(*) as n from public.attendance_history').fetchone()['n'] == 2
+    # Inactive editors remain credited on active employees' records.
+    attendance_db.execute('update public.attendance_records set updated_by=%s where user_id=%s',
+                          (store.owner['id'], store.member['id']))
+    assert client.get('/api/internal/attendance/report').json['rows'][0]['updated_by_name'] == 'Mahee'
 
 
 def test_history_failure_rolls_back_record(client, store, attendance_db):
