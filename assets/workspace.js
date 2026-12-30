@@ -103,6 +103,7 @@
     search.placeholder = 'Search ' + label.toLowerCase(); search.setAttribute('aria-label', 'Search ' + label.toLowerCase());
     search.setAttribute('role','combobox'); search.setAttribute('aria-expanded','true'); search.setAttribute('aria-autocomplete','list');
     const list = document.createElement('div'); list.className = 'picker-list'; list.id = id + '-options'; list.setAttribute('role','listbox'); list.setAttribute('aria-label',label);
+    if (select.multiple) list.setAttribute('aria-multiselectable','true');
     search.setAttribute('aria-controls',list.id);
     searchWrap.append(icon, search); menu.append(searchWrap, list); (select.closest('dialog') || document.body).append(menu);
     if (id.startsWith('sh-')) menu.classList.add('sh-picker-menu');
@@ -116,26 +117,39 @@
     }
     function choose(index) {
       if (!options[index]) return;
-      select.value = options[index].value;
-      closePicker(true);
+      if (select.multiple) {
+        const option = options[index];
+        if (!option.value) select.value = '';
+        else {
+          option.selected = !option.selected;
+          select.options[0].selected = ![...select.selectedOptions].some(item => item.value);
+        }
+      } else {
+        select.value = options[index].value;
+        closePicker(true);
+      }
       select.dispatchEvent(new Event('change', {bubbles:true}));
       sync();
+      if (select.multiple) { active = index; highlight(); search.focus(); }
     }
     function draw() {
       const query = search.value.trim().toLowerCase();
+      const activeValue = select.multiple ? options[active]?.value : select.value;
       options = [...select.options].filter(option => !option.disabled && option.text.toLowerCase().includes(query));
-      active = Math.max(0, options.findIndex(option => option.value === select.value));
+      active = Math.max(0, options.findIndex(option => option.value === activeValue));
       list.replaceChildren();
       options.forEach((option,index) => {
         const item = document.createElement('div'); item.className = 'picker-option'; item.id = id + '-option-' + index;
-        item.setAttribute('role','option'); item.setAttribute('aria-selected',String(option.value === select.value)); item.textContent = option.text;
+        item.setAttribute('role','option'); item.setAttribute('aria-selected',String(option.selected)); item.textContent = option.text;
         item.onmousedown = event => event.preventDefault(); item.onclick = () => choose(index); list.append(item);
       });
       if (!options.length) { const empty = document.createElement('div'); empty.className = 'picker-empty'; empty.textContent = 'No matches'; empty.setAttribute('role','status'); list.append(empty); }
       highlight();
     }
     function sync() {
-      value.textContent = select.selectedOptions[0]?.text || label;
+      const selected = [...select.selectedOptions].filter(option => option.value);
+      value.textContent = select.multiple && selected.length > 1 ? selected.length + ' markets selected' : select.selectedOptions[0]?.text || label;
+      trigger.title = [...select.selectedOptions].map(option => option.text).join(', ');
       trigger.setAttribute('aria-label', label + ': ' + value.textContent);
       trigger.disabled = select.disabled;
       if (opened === picker) draw();

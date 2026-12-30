@@ -1,5 +1,4 @@
 """Bounded, parallel RT-POS imports and authenticated sales reporting."""
-from api.market_names import market_name
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -17,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 from zoneinfo import ZoneInfo
 from api.store_names import store_name
+from api.market_names import market_name
 from api.account_scope import dealer_scope, scoped_rows
 
 from flask import jsonify, request, send_file
@@ -398,9 +398,13 @@ def report_data(start, end, filters=None):
     if dealer:
         rows = [r for r in rows if r['dealer'] == dealer]
     markets = sorted({r['market'] for r in rows})
-    market, store_id = market_name(filters.get('market', '')), filters.get('store', '')
-    if market:
-        rows = [r for r in rows if r['market'] == market]
+    selected_markets = filters.getlist('market') if hasattr(filters, 'getlist') else filters.get('market', [])
+    if isinstance(selected_markets, str):
+        selected_markets = [selected_markets]
+    selected_markets = {market_name(market) for market in selected_markets if market}
+    store_id = filters.get('store', '')
+    if selected_markets:
+        rows = [r for r in rows if r['market'] in selected_markets]
     stores = [{'id': r['dealer'] + ':' + r['store_id'], 'name': r['store']} for r in rows]
     if store_id:
         rows = [r for r in rows if r['dealer'] + ':' + r['store_id'] == store_id]

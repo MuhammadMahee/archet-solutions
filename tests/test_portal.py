@@ -130,8 +130,8 @@ def login(client, username="Mahee", **extra):
 
 def test_host_routing_and_private_robots(client):
     assert b"Operations Intelligence" in client.get("/").data
-    assert b"Internal Workspace" in client.get("/", base_url="https://internal.archetsolutions.com").data
-    assert b"Internal Workspace" in client.get("/internal").data
+    assert b"<title>Archet Solutions</title>" in client.get("/", base_url="https://internal.archetsolutions.com").data
+    assert b"<title>Archet Solutions</title>" in client.get("/internal").data
     assert client.get("/internal", base_url="https://archetsolutions.com").location == "https://internal.archetsolutions.com"
     assert client.get("/api/internal/me", base_url="https://archetsolutions.com").status_code == 404
     response = client.get("/robots.txt", base_url="https://internal.archetsolutions.com")

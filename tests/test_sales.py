@@ -210,6 +210,45 @@ def test_reports_require_login(client, path):
     assert client.get('/api/internal/' + path).status_code == 401
 
 
+@pytest.mark.parametrize('query,expected_ids', [
+    ('', ['1', '2', '3']),
+    ('&market=RENO', ['1']),
+    ('&market=RENO&market=DALLAS', ['1', '2']),
+    ('&market=RENO&market=RENO&market=', ['1']),
+    ('&market=HOUSTON%2C+TX', ['3']),
+    ('&market=UNKNOWN', []),
+    ('&market=RENO&market=DALLAS&store=Connect:2', ['2']),
+])
+def test_market_selection_filters_report_and_excel(client, monkeypatch, query, expected_ids):
+    raw = [row(source='connect', sid=str(n), market=market, total_boxes=n)
+           for n, market in enumerate(['RENO', 'DALLAS', 'HOUSTON, TX'], 1)]
+    class Result:
+        def __init__(self, rows): self.rows = rows
+        def fetchall(self): return self.rows
+    class Conn:
+        def transaction(self): return nullcontext()
+        def execute(self, sql, params=None):
+            return Result(raw if 'sales_performance p' in sql else [])
+    monkeypatch.setattr(sales, 'connect', lambda: nullcontext(Conn()))
+    monkeypatch.setattr(sales, 'active_roster', lambda conn: [])
+    monkeypatch.setattr(sales, 'source_catalog', lambda conn: {})
+    monkeypatch.setattr(sales, 'restrict_to_roster', lambda rows, *args: rows)
+    login(client)
+    query = '?start=2026-09-01&end=2026-09-01&dealer=Connect' + query
+    response = client.get('/api/internal/sales' + query)
+    assert response.status_code == 200
+    report = response.get_json()
+    assert {r['store_id'] for r in report['rows']} == set(expected_ids)
+    assert report['totals']['total_boxes'] == sum(map(int, expected_ids))
+    assert report['markets'] == ['DALLAS', 'HOUSTON, TX', 'RENO']
+    if '&market=RENO&market=DALLAS' in query:
+        assert {s['id'] for s in report['stores']} == {'Connect:1', 'Connect:2'}
+    exported = client.get('/api/internal/sales/export' + query)
+    assert exported.status_code == 200
+    sheet = load_workbook(BytesIO(exported.data)).active
+    assert {sheet.cell(n, 11).value for n in range(2, 2 + len(expected_ids))} == set(map(int, expected_ids))
+
+
 def test_member_can_read_but_only_admin_can_refresh(client, monkeypatch):
     monkeypatch.setattr(sales, 'report_data', lambda *args: {'rows': []})
     calls = []
