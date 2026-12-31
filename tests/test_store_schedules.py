@@ -70,7 +70,7 @@ def test_camera_review_uses_sunday_schedule_and_explicit_override_wins():
     review = dict(dealer='Connect', store_id='NTG-DAL46', report_date=day, camera_in=time(11, 10),
                   camera_out=time(18, 59), opening_time=None, closing_time=None, revision=1)
     row = sh.build_rows([store()], [], [review], [], day, day)[0]
-    assert row['opening_status'] == 'Late' and row['chargeback'] == -10
+    assert row['opening_status'] == 'Late' and row['chargeback'] == 0
     assert row['closing_status'] == 'Early'
     review['opening_time'] = time(11, 10)
     row = sh.build_rows([store()], [], [review], [], day, day)[0]

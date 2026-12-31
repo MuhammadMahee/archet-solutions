@@ -83,14 +83,32 @@ def test_worker_saves_valid_export_and_reports_source_time_warning(monkeypatch):
 
 
 @pytest.mark.parametrize('market,camera,charge', [
-    ('HOUSTON', '10:04:59', 0), ('HOUSTON', '10:05:00', -10),
-    ('RENO', '10:04:59', 0), ('RENO', '10:05:00', -10),
-    ('DALLAS', '10:09:59', 0), ('DALLAS', '10:10:00', -10),
+    ('HOUSTON', '10:05:00', 0), ('HOUSTON', '10:05:59', 0), ('HOUSTON', '10:06:00', -10),
+    ('RENO', '10:05:00', 0), ('RENO', '10:05:59', 0), ('RENO', '10:06:00', -10),
+    ('DALLAS', '10:10:00', 0), ('DALLAS', '10:10:59', 0), ('DALLAS', '10:11:00', -10),
+    ('NEW MEXICO', '10:10:00', 0), ('NEW MEXICO', '10:10:59', 0), ('NEW MEXICO', '10:11:00', -10),
+    ('EL PASO', '10:10:59', 0), ('EL PASO', '10:11:00', -10),
     ('OTHER', '10:30:00', 0),
 ])
 def test_chargeback_boundaries(market, camera, charge):
     result = sh.evaluate(dict(dealer='Connect', market=market, opening_time='10:00:00', camera_in=camera))
     assert result['chargeback'] == charge
+
+
+@pytest.mark.parametrize('market,minute', [('RENO', 6), ('HOUSTON', 6), ('DALLAS', 11), ('NEW MEXICO', 11)])
+def test_chargeback_uses_scheduled_opening_for_historical_rows_and_exports(market, minute):
+    day = date(2026, 11, 1)
+    roster = [dict(dealer='Connect', market=market, store='Test store', store_id='1')]
+    reviews = [dict(dealer='Connect', store_id='1', report_date=day,
+                    employee_key=sh.employee_key(name), opening_time=time(11, 30), camera_in=camera)
+               for name, camera in [('Before cutoff', time(11, 30 + minute - 1, 59)),
+                                    ('At cutoff', time(11, 30 + minute))]]
+    rows = sh.build_rows(roster, [], reviews, [], day, day)
+    assert {r['employee']: r['chargeback'] for r in rows} == {'at cutoff': -10, 'before cutoff': 0}
+    book = load_workbook(sh.excel_report(dict(rows=rows, start=day.isoformat(), end=day.isoformat(),
+                                            updated_at=None, coverage={'complete': 0, 'expected': 0})))
+    charge_column = next(n for n, cell in enumerate(book.active[2], 1) if cell.value == 'Late Opening Chargeback')
+    assert sorted(book.active.cell(n, charge_column).value for n in (3, 4)) == [-10, 0]
 
 
 def test_other_dealers_never_charged_and_no_camera_never_uses_rt():
@@ -131,7 +149,7 @@ def sample_rows():
     ]))
     for row in punches:
         row['source_id'] = 'connect'
-    review = dict(dealer='Connect', store_id='1', report_date=DAY, camera_in=time(10, 5), opening_time=time(10), revision=1)
+    review = dict(dealer='Connect', store_id='1', report_date=DAY, camera_in=time(10, 6), opening_time=time(10), revision=1)
     return sh.build_rows(roster, punches, [review], [], DAY, DAY)
 
 

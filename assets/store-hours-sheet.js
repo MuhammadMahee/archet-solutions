@@ -42,7 +42,7 @@
     const sec=v=>v&&v!=='Camera Offline'?v.split(':').reduce((s,v,i)=>s+Number(v)*[3600,60,1][i],0):null;
     const [opening,closing,cin,cout]=fields.map(k=>sec(row[k]));
     const out={store_status:cin===null?'Pending camera review':'Open',opening_status:'Pending camera review',closing_status:'Pending camera review',chargeback:null};
-    if(cin!==null){if(opening===null)out.opening_status='Schedule required';else{const delay=cin-opening;out.opening_status=delay>=60?'Late':'On Time';const threshold={HOUSTON:5,RENO:5,DALLAS:10}[row.market.trim().toUpperCase()];out.chargeback=row.dealer==='Connect'&&threshold&&delay>=threshold*60?-10:0;}}
+    if(cin!==null){if(opening===null)out.opening_status='Schedule required';else{const delay=cin-opening;out.opening_status=delay>=60?'Late':'On Time';const threshold={HOUSTON:6,RENO:6,DALLAS:11,'NEW MEXICO':11,'EL PASO':11}[row.market.trim().toUpperCase()];out.chargeback=row.dealer==='Connect'&&threshold&&delay>=threshold*60?-10:0;}}
     if(cout!==null){if(closing===null)out.closing_status='Schedule required';else{let close=closing,actual=cout;if(opening!==null&&close<=opening){close+=86400;if(actual<opening)actual+=86400;}out.closing_status=close-actual>=60?'Early':'On Time';}}
     return out;
   }

@@ -165,7 +165,7 @@ def test_employee_reviews_and_chargebacks_are_independent():
                for name,camera,revision in [('Jane Doe',time(10,5),1),('John Smith',time(10,7),2)]]
     rows = sh.build_rows(roster,[punch('Jane Doe',10,20),punch('John Smith',11,19)],reviews,[],DAY,DAY)
     assert [r['revision'] for r in rows] == [1,2]
-    assert [r['chargeback'] for r in rows] == [-10,-10]
+    assert [r['chargeback'] for r in rows] == [0,-10]
 
 
 def test_manual_only_dealer_has_placeholder_and_no_source_error():

@@ -291,7 +291,7 @@ def evaluate(row):
         else:
             delay = camera_in - opening
             result['opening_status'] = 'Late' if delay >= 60 else 'On Time'
-            threshold = {'houston': 5, 'reno': 5, 'dallas': 10}.get(row['market'].strip().casefold())
+            threshold = {'houston': 6, 'reno': 6, 'dallas': 11, 'new mexico': 11}.get(market_name(row['market']).strip().casefold())
             result['chargeback'] = -10 if row['dealer'] == 'Connect' and threshold and delay >= threshold * 60 else 0
     if camera_out is not None:
         if closing is None:
@@ -552,7 +552,7 @@ def excel_report(data):
                    ('Latest sync', data['updated_at'] or 'Not synced'),
                    ('Source coverage', f"{data['coverage']['complete']}/{data['coverage']['expected']} account-days"),
                    ('Rules', 'Late: 1 minute after opening. Early: 1 minute before closing.'),
-                   ('Connect chargebacks', 'Houston/Reno: 5 minutes; Dallas: 10 minutes. Charge: -$10.'),
+                   ('Connect chargebacks', 'Houston/Reno: 6 minutes after scheduled opening; Dallas/New Mexico (including El Paso): 11 minutes. Charge: -$10.'),
                    ('Manual corrections', 'Every form column supports saved corrections. Manually edited statuses and chargebacks override automatic calculations until reset to source/default.'),
                    ('Pending', 'Camera review and scheduled hours drive automatic compliance. RT punches do not determine compliance.'),
                    ('RT aggregation', 'One row per unique employee/store/date. Earliest clock-in and latest clock-out for that employee.'),

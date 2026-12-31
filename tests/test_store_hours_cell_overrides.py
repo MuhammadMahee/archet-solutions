@@ -55,7 +55,7 @@ def test_corrections_preserve_source_identity_and_survive_changed_imports():
     assert row['source_date'] == DAY.isoformat()
     assert row['employee_key'] == sh.employee_key('Original Employee')
     assert row['source_values']['employee'] == 'Original Employee'
-    assert row['source_values']['chargeback'] == -10
+    assert row['source_values']['chargeback'] == 0
     punch['clock_in'] = datetime(2026, 10, 20, 11)
     assert sh.build_rows([store], [punch], [review], [], DAY, DAY)[0]['rt_clockin'] == '09:59:00'
     review['cell_overrides'] = {}
@@ -63,7 +63,7 @@ def test_corrections_preserve_source_identity_and_survive_changed_imports():
     assert restored['date'] == DAY.isoformat()
     assert restored['employee'] == 'Original Employee'
     assert restored['rt_clockin'] == '2026-10-20T11:00:00'
-    assert restored['chargeback'] == -10 and restored['opening_status'] == 'Late'
+    assert restored['chargeback'] == 0 and restored['opening_status'] == 'Late'
 
 
 def test_blank_corrections_are_distinct_from_source_defaults():
@@ -74,7 +74,7 @@ def test_blank_corrections_are_distinct_from_source_defaults():
     row = sh.build_rows([store], [], [review], [], DAY, DAY)[0]
     assert row['employee'] == row['store_status'] == ''
     assert row['chargeback'] is None
-    assert row['source_values']['chargeback'] == -10
+    assert row['source_values']['chargeback'] == 0
 
 
 @pytest.mark.parametrize('value,expected', [(-25.5,'-$25.50'), (0,'$0'), (12,'$12'), (None,'Pending')])
