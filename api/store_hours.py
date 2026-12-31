@@ -819,10 +819,12 @@ def version_history(start, end):
         clauses.append("((dealer=%s and store_id=%s) or kind='sheet')")
         args.extend(parts)
     search = request.args.get('search', '').strip()
+    if len(search) > 200:
+        raise PortalError('Search version history using up to 200 characters.')
     if search:
-        clauses.append("strpos(lower(concat_ws(' ',employee,case when upper(btrim(store)) in ('109 MARTHA ST SUITE 227','MARTHA') then 'EULESS' else store end,dealer,market,actor_name,"
-                       "before_data->'punches',after_data->'punches',"
-                       "before_data->'cell_overrides',after_data->'cell_overrides',before_data->'custom_cells',after_data->'custom_cells')),lower(%s))>0")
+        clauses.append("strpos(lower(concat_ws(' ',id,kind,operation,report_date,recorded_at,employee,"
+                       "case when upper(btrim(store)) in ('109 MARTHA ST SUITE 227','MARTHA') then 'EULESS' else store end,"
+                       "dealer,market,actor_name,before_data,after_data)),lower(%s))>0")
         args.append(search)
     if before:
         clauses.append('id<%s')

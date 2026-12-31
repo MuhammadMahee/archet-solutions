@@ -6,7 +6,14 @@ window.createStoreHoursHistory=function({root,params,request,columnLabels=()=>({
   dialog.innerHTML='<div class="sh-grid-dialog-head"><h2 id="sh-history-title">Version history</h2><button type="button" id="sh-history-close" aria-label="Close version history">×</button></div><p>Saved changes matching your report filters. Recurring schedule changes apply across dates. Versions are append-only; portal users and administrators cannot edit or delete them.</p><p id="sh-history-start"></p><div id="sh-history-status" role="status"></div><div id="sh-history-list"></div><button type="button" id="sh-history-more" class="sh-button" hidden>Load older versions</button>';
   document.body.append(dialog);
   const get=id=>dialog.querySelector('#sh-history-'+id),list=get('list'),status=get('status');
-  let generation=0,cursor=null,query=null,busy=false;
+  const form=document.createElement('form');form.className='sh-history-search';form.setAttribute('role','search');form.setAttribute('aria-label','Version history');
+  const label=document.createElement('label');label.htmlFor='sh-history-search';label.textContent='Search version history';
+  const input=document.createElement('input');input.id='sh-history-search';input.type='search';input.maxLength=200;input.placeholder='Employee, store, editor, date, or saved value';input.setAttribute('aria-describedby','sh-history-search-help');
+  const submit=document.createElement('button');submit.type='submit';submit.className='sh-button';submit.textContent='Search';
+  const reset=document.createElement('button');reset.type='button';reset.className='sh-button';reset.textContent='Clear search';
+  const help=document.createElement('small');help.id='sh-history-search-help';help.textContent='Search all saved versions within the current report dates and filters, including older versions.';
+  form.append(label,input,submit,reset,help);status.before(form);
+  let generation=0,cursor=null,query=null,busy=false,searchTimer=null;
   const labels={review:'Employee review',legacy_review:'Store review',employee:'Employee entry',schedule:'Store schedule',source:'RT-POS punches',sheet:'Spreadsheet columns'};
   const time=value=>value??'Not entered';
   const prettyDate=value=>value?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(value)):'—';
@@ -52,9 +59,17 @@ window.createStoreHoursHistory=function({root,params,request,columnLabels=()=>({
     }catch(error){if(id===generation){status.textContent=error.message;get('more').hidden=false;get('more').textContent='Retry loading versions';}}
     finally{if(id===generation){busy=false;get('more').disabled=false;}}
   }
-  function clear(){generation++;busy=false;cursor=null;query=null;if(dialog.open)dialog.close();list.replaceChildren();status.textContent='';get('start').textContent='';get('more').hidden=true;}
-  function open(){clear();query=params().toString();get('more').textContent='Load older versions';dialog.showModal();load();}
+  function search(delay=0){
+    clearTimeout(searchTimer);generation++;busy=false;cursor=null;list.replaceChildren();get('more').hidden=true;get('more').textContent='Load older versions';status.textContent='Searching saved versions…';
+    const next=new URLSearchParams(query);next.delete('before');if(input.value.trim())next.set('search',input.value.trim());else next.delete('search');query=next.toString();
+    if(delay)searchTimer=setTimeout(()=>{searchTimer=null;load();},delay);else load();
+  }
+  form.onsubmit=event=>{event.preventDefault();search();};
+  input.oninput=()=>search(300);
+  reset.onclick=()=>{input.value='';input.focus();search();};
+  function clear(){clearTimeout(searchTimer);generation++;busy=false;cursor=null;query=null;input.value='';if(dialog.open)dialog.close();list.replaceChildren();status.textContent='';get('start').textContent='';get('more').hidden=true;}
+  function open(){clear();query=params().toString();input.value=new URLSearchParams(query).get('search')||'';get('more').textContent='Load older versions';dialog.showModal();input.focus();load();}
   button.onclick=open;get('close').onclick=()=>dialog.close();get('more').onclick=load;
-  dialog.addEventListener('close',()=>{generation++;busy=false;});
+  dialog.addEventListener('close',()=>{clearTimeout(searchTimer);generation++;busy=false;});
   return {open,clear};
 };
