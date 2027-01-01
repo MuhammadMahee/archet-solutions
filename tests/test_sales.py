@@ -213,11 +213,12 @@ def test_reports_require_login(client, path):
 @pytest.mark.parametrize('query,expected_ids', [
     ('', ['1', '2', '3']),
     ('&market=RENO', ['1']),
-    ('&market=RENO&market=DALLAS', ['1', '2']),
+    ('&market=RENO&market=DALLAS', ['1']),
     ('&market=RENO&market=RENO&market=', ['1']),
     ('&market=HOUSTON%2C+TX', ['3']),
     ('&market=UNKNOWN', []),
-    ('&market=RENO&market=DALLAS&store=Connect:2', ['2']),
+    ('&market=DALLAS&store=Connect:2', ['2']),
+    ('&market=RENO&market=DALLAS&store=Connect:2', []),
 ])
 def test_market_selection_filters_report_and_excel(client, monkeypatch, query, expected_ids):
     raw = [row(source='connect', sid=str(n), market=market, total_boxes=n)
@@ -242,10 +243,11 @@ def test_market_selection_filters_report_and_excel(client, monkeypatch, query, e
     assert report['totals']['total_boxes'] == sum(map(int, expected_ids))
     assert report['markets'] == ['DALLAS', 'HOUSTON, TX', 'RENO']
     if '&market=RENO&market=DALLAS' in query:
-        assert {s['id'] for s in report['stores']} == {'Connect:1', 'Connect:2'}
+        assert {s['id'] for s in report['stores']} == {'Connect:1'}
     exported = client.get('/api/internal/sales/export' + query)
     assert exported.status_code == 200
     sheet = load_workbook(BytesIO(exported.data)).active
+    assert sheet.max_row == len(expected_ids) + 2
     assert {sheet.cell(n, 11).value for n in range(2, 2 + len(expected_ids))} == set(map(int, expected_ids))
 
 

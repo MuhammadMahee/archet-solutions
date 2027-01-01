@@ -398,13 +398,10 @@ def report_data(start, end, filters=None):
     if dealer:
         rows = [r for r in rows if r['dealer'] == dealer]
     markets = sorted({r['market'] for r in rows})
-    selected_markets = filters.getlist('market') if hasattr(filters, 'getlist') else filters.get('market', [])
-    if isinstance(selected_markets, str):
-        selected_markets = [selected_markets]
-    selected_markets = {market_name(market) for market in selected_markets if market}
+    market = market_name(filters.get('market', ''))
     store_id = filters.get('store', '')
-    if selected_markets:
-        rows = [r for r in rows if r['market'] in selected_markets]
+    if market:
+        rows = [r for r in rows if r['market'] == market]
     stores = [{'id': r['dealer'] + ':' + r['store_id'], 'name': r['store']} for r in rows]
     if store_id:
         rows = [r for r in rows if r['dealer'] + ':' + r['store_id'] == store_id]

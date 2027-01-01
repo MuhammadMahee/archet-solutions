@@ -26,10 +26,10 @@ def fixture_report(start, end):
                 'store':f'{dealer.upper()} STORE {n:02}', 'store_id':str(n),'stale':False,
                 'new_activation':n%4,'upgrade':n%2,'reactivation':0,'bts':0,'hsi':0,
                 'accessory':Decimal(str(n*12.5)),'total_boxes':n%4+n%2,'qpay':n}))
-    dealer=request.args.get('dealer','');selected_markets=request.args.getlist('market');sid=request.args.get('store','')
+    dealer=request.args.get('dealer','');market=request.args.get('market','');sid=request.args.get('store','')
     if dealer: rows=[r for r in rows if r['dealer']==dealer]
     markets=sorted({r['market'] for r in rows})
-    if selected_markets: rows=[r for r in rows if r['market'] in selected_markets]
+    if market: rows=[r for r in rows if r['market']==market]
     stores=[{'id':r['dealer']+':'+r['store_id'],'name':r['store']} for r in rows]
     if sid: rows=[r for r in rows if r['dealer']+':'+r['store_id']==sid]
     return {'rows':rows,'metric_fills':sales.metric_fills(rows),'totals':sales.ratios({k:sum(r[k] for r in rows) for k in sales.METRICS}),
@@ -115,43 +115,48 @@ def main():
                     assert 'rgb(128, 231, 127)' in column['table']
                     assert column['table'][0] == 'rgb('+', '.join(map(str,column['snapshot']))+')'
                 page.screenshot(path=str(ROOT/'test-results/sales-desktop.png'),full_page=True)
+                expect(page.locator('#page-sales .sales-filters select[multiple]')).to_have_count(0)
                 page.locator('#sales-market-trigger').click()
                 page.screenshot(path=str(ROOT/'test-results/sales-dropdown.png'),full_page=True)
-                page.get_by_role('combobox',name='Search market').press('Escape')
-                page.locator('#sales-market').select_option('CALIFORNIA 1')
+                page.get_by_role('option',name='CALIFORNIA 1',exact=True).click()
+                expect(page.locator('#sales-market-menu')).to_be_hidden()
                 expect(page.locator('#sales-count')).to_have_text('6 STORES')
+                page.locator('#sales-store').select_option('California:1')
+                expect(page.locator('#sales-count')).to_have_text('1 STORES')
                 page.locator('#sales-market-trigger').click()
                 page.get_by_role('option',name='CALIFORNIA 2',exact=True).click()
-                expect(page.locator('#sales-count')).to_have_text('12 STORES')
-                expect(page.locator('#sales-market-menu')).to_be_visible()
-                expect(page.locator('#sales-market-trigger')).to_contain_text('2 markets selected')
-                expect(page.locator('#sales-market-options [aria-selected=true]')).to_have_count(2)
-                expect(page.locator('#sales-table caption')).to_contain_text('CALIFORNIA 1, CALIFORNIA 2')
-                expect(page.locator('#sales-stat-boxes')).to_have_text('24')
-                assert page.locator('#sales-store option').count()==13
-                page.get_by_role('combobox',name='Search market').press('Escape')
-                with page.expect_download() as multi_download:
+                expect(page.locator('#sales-market-menu')).to_be_hidden()
+                expect(page.locator('#sales-count')).to_have_text('6 STORES')
+                expect(page.locator('#sales-market-trigger')).to_have_text('CALIFORNIA 2')
+                expect(page.locator('#sales-market option:checked')).to_have_count(1)
+                expect(page.locator('#sales-store-trigger')).to_have_text('All Stores')
+                expect(page.locator('#sales-table caption')).to_contain_text('CALIFORNIA 2')
+                expect(page.locator('#sales-table tbody td:nth-child(2)')).to_have_text(['CALIFORNIA 2']*6)
+                expect(page.locator('#sales-stat-boxes')).to_have_text('12')
+                expect(page.locator('#sales-store option')).to_have_count(7)
+                with page.expect_download() as market_download:
                     page.locator('#sales-excel').click()
-                multi_sheet=load_workbook(BytesIO(multi_download.value.path().read_bytes())).active
-                assert {multi_sheet.cell(n,2).value for n in range(2,14)}=={'CALIFORNIA 1','CALIFORNIA 2'}
+                market_sheet=load_workbook(BytesIO(market_download.value.path().read_bytes())).active
+                assert market_sheet.max_row==8
+                assert {market_sheet.cell(n,2).value for n in range(2,8)}=={'CALIFORNIA 2'}
                 labels=page.evaluate('''() => {const labels=[];const orig=CanvasRenderingContext2D.prototype.fillText;
                     CanvasRenderingContext2D.prototype.fillText=function(text,...rest){labels.push(text);return orig.call(this,text,...rest)};
                     try {salesDashboard.snapshot();return labels;} finally {CanvasRenderingContext2D.prototype.fillText=orig;}}''')
-                assert 'CALIFORNIA 1, CALIFORNIA 2' in labels[0]
-                page.locator('#sales-reload').click()
-                expect(page.locator('#sales-count')).to_have_text('12 STORES')
-                expect(page.locator('#sales-market-trigger')).to_contain_text('2 markets selected')
+                assert 'CALIFORNIA 2' in labels[0] and 'CALIFORNIA 1' not in labels[0]
+                with page.expect_response('**/api/internal/sales?*'):
+                    page.locator('#sales-reload').click()
+                expect(page.locator('#sales-market-trigger')).to_have_text('CALIFORNIA 2')
                 page.locator('#sales-market-trigger').click()
-                expect(page.locator('#sales-market-menu')).to_be_visible()
-                page.get_by_role('option',name='CALIFORNIA 2').click()
-                expect(page.locator('#sales-count')).to_have_text('6 STORES')
+                expect(page.locator('#sales-market-options [aria-selected=true]')).to_have_text('CALIFORNIA 2')
                 page.get_by_role('option',name='All Markets',exact=True).click()
                 expect(page.locator('#sales-count')).to_have_text('12 STORES')
                 expect(page.locator('#sales-market-trigger')).to_contain_text('All Markets')
+                page.locator('#sales-market-trigger').click()
                 search=page.get_by_role('combobox',name='Search market')
                 search.fill('CALIFORNIA 1');search.press('Enter')
                 expect(page.locator('#sales-count')).to_have_text('6 STORES')
-                search.press('Escape')
+                expect(page.locator('#sales-market-menu')).to_be_hidden()
+                expect(page.locator('#sales-market-trigger')).to_be_focused()
                 page.locator('#sales-store').select_option('California:1')
                 expect(page.locator('#sales-count')).to_have_text('1 STORES')
                 with page.expect_download() as download:
@@ -178,6 +183,12 @@ def main():
                 menu=page.locator('#sales-dealer-menu').bounding_box()
                 assert menu['x'] >= 0 and menu['x']+menu['width'] <= 390
                 page.get_by_role('combobox',name='Search dealer').press('Escape')
+                for market in ('ARM 1', 'ARM 2'):
+                    page.locator('#sales-market-trigger').click()
+                    page.get_by_role('option',name=market,exact=True).click()
+                    expect(page.locator('#sales-market-menu')).to_be_hidden()
+                    expect(page.locator('#sales-market-trigger')).to_have_text(market)
+                    expect(page.locator('#sales-table tbody td:nth-child(2)')).to_have_text([market]*6)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 page.screenshot(path=str(ROOT/'test-results/sales-mobile.png'),full_page=True)
                 page.locator('#sidebar-toggle').click()

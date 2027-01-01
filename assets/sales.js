@@ -21,18 +21,12 @@
   }
   function params() {
     const [start,end] = range();
-    const query = new URLSearchParams({start,end,dealer:el('dealer').value,store:el('store').value});
-    selectedMarkets().forEach(market => query.append('market',market));
-    return query;
+    return new URLSearchParams({start,end,dealer:el('dealer').value,market:el('market').value,store:el('store').value});
   }
-  const selectedMarkets = () => [...el('market').selectedOptions].map(option => option.value).filter(Boolean);
   function options(id,values,first) {
-    const select = el(id), before = [...select.selectedOptions].map(option => option.value);
+    const select = el(id), before = select.value;
     select.replaceChildren(new Option(first,''),...values.map(v => new Option(v.name || v,v.id || v)));
-    if (select.multiple) {
-      for (const option of select.options) option.selected = !!option.value && before.includes(option.value);
-      select.options[0].selected = !select.selectedOptions.length;
-    } else if ([...select.options].some(o => o.value === before[0])) select.value = before[0];
+    if ([...select.options].some(o => o.value === before)) select.value = before;
   }
   function message(value) { el('message').textContent = value; el('message').hidden = !value; }
   function cellClass(key,value) {
@@ -89,12 +83,12 @@
       data = result; render(result);
     } catch (error) { if (id===revision) { data=null; summary(); el('table').tBodies[0].replaceChildren(); el('table').tFoot.replaceChildren(); el('coverage').textContent='Unable to load this selection.'; message(error.message); } }
   }
-  function reportTitle(result, location=selectedMarkets().join(', ') || el('dealer').value || 'ALL DEALERS') {
+  function reportTitle(result, location=el('market').value || el('dealer').value || 'ALL DEALERS') {
     const period=result.start===result.end?dateLabel(result.start):dateLabel(result.start)+' – '+dateLabel(result.end);
     return ('SALES UPDATE • '+location+' • '+period).toUpperCase();
   }
   function snapshot() {
-    return window.salesSnapshot.render(data, {dealer: el('dealer').value, market: selectedMarkets().join(', ')});
+    return window.salesSnapshot.render(data, {dealer: el('dealer').value, market: el('market').value});
   }
   el('copy').onclick = async () => {
     if (!data) return; const button=el('copy');button.disabled=true;
