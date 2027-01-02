@@ -210,15 +210,25 @@ def test_reports_require_login(client, path):
     assert client.get('/api/internal/' + path).status_code == 401
 
 
+@pytest.mark.parametrize('path', ['sales', 'sales/export'])
+@pytest.mark.parametrize('store_query', ['', '&store=Connect:2'])
+def test_old_tabs_cannot_silently_report_the_wrong_market(client, monkeypatch, path, store_query):
+    assert login(client).status_code == 200
+    monkeypatch.setattr(sales, 'connect', lambda: pytest.fail('Reject ambiguous filters before loading sales'))
+    response = client.get(f'/api/internal/{path}?market=RENO&market=DALLAS{store_query}')
+    assert response.status_code == 400
+    assert 'Reload this browser tab' in response.get_json()['message']
+
+
 @pytest.mark.parametrize('query,expected_ids', [
     ('', ['1', '2', '3']),
     ('&market=RENO', ['1']),
-    ('&market=RENO&market=DALLAS', ['1']),
     ('&market=RENO&market=RENO&market=', ['1']),
+    ('&market=&market=DALLAS', ['2']),
     ('&market=HOUSTON%2C+TX', ['3']),
     ('&market=UNKNOWN', []),
     ('&market=DALLAS&store=Connect:2', ['2']),
-    ('&market=RENO&market=DALLAS&store=Connect:2', []),
+    ('&market=RENO&store=Connect:2', []),
 ])
 def test_market_selection_filters_report_and_excel(client, monkeypatch, query, expected_ids):
     raw = [row(source='connect', sid=str(n), market=market, total_boxes=n)
@@ -242,7 +252,7 @@ def test_market_selection_filters_report_and_excel(client, monkeypatch, query, e
     assert {r['store_id'] for r in report['rows']} == set(expected_ids)
     assert report['totals']['total_boxes'] == sum(map(int, expected_ids))
     assert report['markets'] == ['DALLAS', 'HOUSTON, TX', 'RENO']
-    if '&market=RENO&market=DALLAS' in query:
+    if '&market=RENO' in query:
         assert {s['id'] for s in report['stores']} == {'Connect:1'}
     exported = client.get('/api/internal/sales/export' + query)
     assert exported.status_code == 200

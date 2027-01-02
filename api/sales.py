@@ -375,7 +375,18 @@ def metric_fills(rows):
     return fills
 
 
+def selected_market(filters):
+    # Tabs opened before the single-select update can still send several markets.
+    values = filters.getlist('market') if hasattr(filters, 'getlist') else [filters.get('market')]
+    markets = {market_name(value) for value in values if value}
+    if len(markets) > 1:
+        raise PortalError('Reload this browser tab to update the Market filter. Sales Update accepts one market at a time.')
+    return next(iter(markets), '')
+
+
 def report_data(start, end, filters=None):
+    filters = request.args if filters is None else filters
+    market = selected_market(filters)
     with connect() as conn, conn.transaction():
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         raw = conn.execute('''select p.*, (p.loaded_at<i.loaded_at or i.status='error') as stale
@@ -390,7 +401,6 @@ def report_data(start, end, filters=None):
     imports = scoped_rows(imports, 'source_id', SOURCES)
     roster = scoped_rows(roster)
     rows = restrict_to_roster(aggregate(raw),roster,catalog,imports,start,end)
-    filters = request.args if filters is None else filters
     dealer = filters.get('dealer', '')
     if dealer and dealer not in COLORS:
         raise PortalError('Unknown dealer.')
@@ -398,7 +408,6 @@ def report_data(start, end, filters=None):
     if dealer:
         rows = [r for r in rows if r['dealer'] == dealer]
     markets = sorted({r['market'] for r in rows})
-    market = market_name(filters.get('market', ''))
     store_id = filters.get('store', '')
     if market:
         rows = [r for r in rows if r['market'] == market]
