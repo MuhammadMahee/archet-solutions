@@ -63,7 +63,7 @@ def test_sales_totals_coverage_filters_and_export_exclude_amq(monkeypatch):
         report = sales.report_data(DAY, DAY)
     assert [r['dealer'] for r in report['rows']] == ['ARM']
     assert report['totals']['total_boxes'] == 2
-    assert report['coverage']['complete'] == report['coverage']['expected'] == 4
+    assert report['coverage']['complete'] == report['coverage']['expected'] == 3
     assert report['coverage']['errors'] == []
     assert 'AMQ' not in [d['name'] for d in report['dealers']]
     assert report['stores'] == [{'id':'ARM:S1', 'name':'ARM STORE'}]
@@ -71,6 +71,43 @@ def test_sales_totals_coverage_filters_and_export_exclude_amq(monkeypatch):
     assert sheet.cell(2, 1).value == 'ARM'
     assert all(cell.value not in {'AMQ','SRH','MAGIC','Smoke Magic'} for cells in sheet for cell in cells)
     assert len(db.raw) == 3
+
+
+def test_sales_visibility_is_separate_from_calling_tree_and_quota(client, monkeypatch):
+    db = ReadDB()
+    db.roster.extend([
+        dict(dealer='California', store_id='S1', market='SPDI CALI 1', store='CALI', state='CA'),
+        dict(dealer='California', store_id='S2', market='SPDI TECH', store='TECH', state='IL'),
+        dict(dealer='ARM', store_id='T1', market='CHICAGO', store='MADISON', carrier='Total Wireless'),
+        dict(dealer='ARBF', store_id='T2', market='TOTAL', store='EULESS', carrier=' TOTAL  WIRELESS '),
+        dict(dealer='ARBF', store_id='M1', market='METRO - CLA', store='OHIO', carrier='Metro by T-Mobile'),
+    ])
+    db.raw.extend(row(source=source, sid=sid, day=DAY, total_boxes=boxes) for source, sid, boxes in [
+        ('california','S1',100), ('california','S2',200), ('arm2','T1',300), ('arbf','T2',400), ('arbf','M1',3)])
+    next(i for i in db.imports if i['source_id']=='california').update(status='error',retained_count=9)
+    monkeypatch.setattr(sales, 'connect', lambda: db)
+    monkeypatch.setattr(sales, 'today', lambda: DAY)
+    login(client)
+    report = client.get('/api/internal/sales').get_json()
+    assert {r['store'] for r in report['rows']} == {'ARM STORE','OHIO'}
+    assert report['totals']['total_boxes'] == 5
+    assert {d['name'] for d in report['dealers']} == {'Connect','ARM','ARBF'}
+    assert report['markets'] == ['CHICAGO','METRO - CLA']
+    assert {s['id'] for s in report['stores']} == {'ARM:S1','ARBF:M1'}
+    assert report['coverage'] == dict(complete=3, expected=3, retained=0, errors=[])
+    assert report['calling_tree']['stores'] == 2 and report['calling_tree']['unmatched'] == 0
+    for query in ('store=ARM:T1','market=TOTAL','market=SPDI+TECH'):
+        assert client.get('/api/internal/sales?' + query).get_json()['rows'] == []
+    for path in ('sales', 'sales/export'):
+        assert client.get('/api/internal/' + path + '?dealer=California').status_code == 400
+    sheet = load_workbook(BytesIO(client.get('/api/internal/sales/export').data)).active
+    assert {sheet.cell(i,3).value for i in range(2,sheet.max_row)} == {'ARM STORE','OHIO'}
+    assert sheet.cell(sheet.max_row,11).value == 5
+    assert len(calling_tree.active_roster(db)) == 6
+    with index.app.test_request_context('/api/internal/quota?month=2026-10'):
+        quota_report = quota.report_data()
+    assert 'California' in quota_report['dealers']
+    assert {'California:S1','California:S2','ARM:T1','ARBF:T2'} <= {s['id'] for s in quota_report['stores']}
 
 
 def test_quota_upload_history_goals_and_totals_exclude_amq(monkeypatch):

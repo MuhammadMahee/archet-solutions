@@ -20,7 +20,7 @@ from test_portal import FakeStore
 
 def fixture_report(start, end):
     rows=[]
-    for dealer in sales.COLORS:
+    for dealer in sales.SALES_UPDATE_DEALERS:
         for n in range(1,13):
             rows.append(sales.ratios({'dealer':dealer,'market':f'{dealer.upper()} {1 if n<7 else 2}',
                 'store':f'{dealer.upper()} STORE {n:02}', 'store_id':str(n),'stale':False,
@@ -33,10 +33,10 @@ def fixture_report(start, end):
     stores=[{'id':r['dealer']+':'+r['store_id'],'name':r['store']} for r in rows]
     if sid: rows=[r for r in rows if r['dealer']+':'+r['store_id']==sid]
     return {'rows':rows,'metric_fills':sales.metric_fills(rows),'totals':sales.ratios({k:sum(r[k] for r in rows) for k in sales.METRICS}),
-            'dealers':[{'name':d,'color':c} for d,c in sales.COLORS.items()],
+            'dealers':[{'name':d,'color':c} for d,c in sales.COLORS.items() if d in sales.SALES_UPDATE_DEALERS],
             'markets':markets,'stores':stores,'start':start.isoformat(),'end':end.isoformat(),
             'today':sales.today().isoformat(),'updated_at':'2026-09-26T17:41:00+00:00',
-            'coverage':{'complete':5,'expected':5,'retained':0,'errors':[]}}
+            'coverage':{'complete':len(sales.SALES_UPDATE_DEALERS),'expected':len(sales.SALES_UPDATE_DEALERS),'retained':0,'errors':[]}}
 
 
 def main():
@@ -52,9 +52,9 @@ def main():
                 page.goto(origin+'/internal')
                 page.locator('#login-username').fill('Mahee');page.locator('#login-password').fill('TestPass123')
                 page.locator('#login-form button[type=submit]').click()
-                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.COLORS)} STORES')
-                expect(page.locator('#sales-stat-boxes')).to_have_text(str(24 * len(sales.COLORS)))
-                assert page.locator('#sales-dealer option[value=AMQ]').count() == 0
+                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.SALES_UPDATE_DEALERS)} STORES')
+                expect(page.locator('#sales-stat-boxes')).to_have_text(str(24 * len(sales.SALES_UPDATE_DEALERS)))
+                assert page.locator('#sales-dealer option[value=AMQ], #sales-dealer option[value=California]').count() == 0
                 assert page.evaluate("getComputedStyle(document.querySelector('.sidebar')).backgroundColor") == 'rgb(16, 31, 50)'
                 page.screenshot(path=str(ROOT/'test-results/portal-sales-overview.png'),full_page=True)
                 expect(page.locator('#sales-table th').first).to_have_text('Dealer')
@@ -64,7 +64,7 @@ def main():
                 expect(page.locator('#workspace-sidebar')).to_be_hidden()
                 assert page.locator('.main').bounding_box()['width'] > before + 150
                 page.reload()
-                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.COLORS)} STORES')
+                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.SALES_UPDATE_DEALERS)} STORES')
                 expect(page.locator('#workspace-sidebar')).to_be_hidden()
                 page.locator('#sidebar-toggle').click()
                 expect(page.locator('#workspace-sidebar')).to_be_visible()
@@ -80,15 +80,15 @@ def main():
                 page.get_by_role('combobox',name='Search market').press('Escape')
                 expect(page.locator('#sales-market-trigger')).to_be_focused()
                 backgrounds=[]
-                for dealer in sales.COLORS:
+                for dealer in sales.SALES_UPDATE_DEALERS:
                     page.locator('#sales-dealer').select_option(dealer)
                     expect(page.locator('#sales-count')).to_have_text('12 STORES')
                     expect(page.locator('#sales-table tbody tr').first).to_contain_text(dealer.upper()+' STORE')
                     page.wait_for_timeout(300)
                     backgrounds.append(page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sales-accent')"))
-                assert len(set(backgrounds))==len(sales.COLORS)
-                page.locator('#sales-dealer').select_option('California')
-                expect(page.locator('#sales-table tbody tr').first).to_contain_text('CALIFORNIA STORE')
+                assert len(set(backgrounds))==len(sales.SALES_UPDATE_DEALERS)
+                page.locator('#sales-dealer').select_option('Connect')
+                expect(page.locator('#sales-table tbody tr').first).to_contain_text('CONNECT STORE')
                 snapshot_details=page.evaluate('''() => {
                     const labels=[],fonts=new Set(),orig=CanvasRenderingContext2D.prototype.fillText;
                     const tableBottom=164+54+document.querySelectorAll('#sales-table tbody tr').length*52+60;
@@ -118,46 +118,46 @@ def main():
                 expect(page.locator('#page-sales .sales-filters select[multiple]')).to_have_count(0)
                 page.locator('#sales-market-trigger').click()
                 page.screenshot(path=str(ROOT/'test-results/sales-dropdown.png'),full_page=True)
-                page.get_by_role('option',name='CALIFORNIA 1',exact=True).click()
+                page.get_by_role('option',name='CONNECT 1',exact=True).click()
                 expect(page.locator('#sales-market-menu')).to_be_hidden()
                 expect(page.locator('#sales-count')).to_have_text('6 STORES')
-                page.locator('#sales-store').select_option('California:1')
+                page.locator('#sales-store').select_option('Connect:1')
                 expect(page.locator('#sales-count')).to_have_text('1 STORES')
                 page.locator('#sales-market-trigger').click()
-                page.get_by_role('option',name='CALIFORNIA 2',exact=True).click()
+                page.get_by_role('option',name='CONNECT 2',exact=True).click()
                 expect(page.locator('#sales-market-menu')).to_be_hidden()
                 expect(page.locator('#sales-count')).to_have_text('6 STORES')
-                expect(page.locator('#sales-market-trigger')).to_have_text('CALIFORNIA 2')
+                expect(page.locator('#sales-market-trigger')).to_have_text('CONNECT 2')
                 expect(page.locator('#sales-market option:checked')).to_have_count(1)
                 expect(page.locator('#sales-store-trigger')).to_have_text('All Stores')
-                expect(page.locator('#sales-table caption')).to_contain_text('CALIFORNIA 2')
-                expect(page.locator('#sales-table tbody td:nth-child(2)')).to_have_text(['CALIFORNIA 2']*6)
+                expect(page.locator('#sales-table caption')).to_contain_text('CONNECT 2')
+                expect(page.locator('#sales-table tbody td:nth-child(2)')).to_have_text(['CONNECT 2']*6)
                 expect(page.locator('#sales-stat-boxes')).to_have_text('12')
                 expect(page.locator('#sales-store option')).to_have_count(7)
                 with page.expect_download() as market_download:
                     page.locator('#sales-excel').click()
                 market_sheet=load_workbook(BytesIO(market_download.value.path().read_bytes())).active
                 assert market_sheet.max_row==8
-                assert {market_sheet.cell(n,2).value for n in range(2,8)}=={'CALIFORNIA 2'}
+                assert {market_sheet.cell(n,2).value for n in range(2,8)}=={'CONNECT 2'}
                 labels=page.evaluate('''() => {const labels=[];const orig=CanvasRenderingContext2D.prototype.fillText;
                     CanvasRenderingContext2D.prototype.fillText=function(text,...rest){labels.push(text);return orig.call(this,text,...rest)};
                     try {salesDashboard.snapshot();return labels;} finally {CanvasRenderingContext2D.prototype.fillText=orig;}}''')
-                assert 'CALIFORNIA 2' in labels[0] and 'CALIFORNIA 1' not in labels[0]
+                assert 'CONNECT 2' in labels[0] and 'CONNECT 1' not in labels[0]
                 with page.expect_response('**/api/internal/sales?*'):
                     page.locator('#sales-reload').click()
-                expect(page.locator('#sales-market-trigger')).to_have_text('CALIFORNIA 2')
+                expect(page.locator('#sales-market-trigger')).to_have_text('CONNECT 2')
                 page.locator('#sales-market-trigger').click()
-                expect(page.locator('#sales-market-options [aria-selected=true]')).to_have_text('CALIFORNIA 2')
+                expect(page.locator('#sales-market-options [aria-selected=true]')).to_have_text('CONNECT 2')
                 page.get_by_role('option',name='All Markets',exact=True).click()
                 expect(page.locator('#sales-count')).to_have_text('12 STORES')
                 expect(page.locator('#sales-market-trigger')).to_contain_text('All Markets')
                 page.locator('#sales-market-trigger').click()
                 search=page.get_by_role('combobox',name='Search market')
-                search.fill('CALIFORNIA 1');search.press('Enter')
+                search.fill('CONNECT 1');search.press('Enter')
                 expect(page.locator('#sales-count')).to_have_text('6 STORES')
                 expect(page.locator('#sales-market-menu')).to_be_hidden()
                 expect(page.locator('#sales-market-trigger')).to_be_focused()
-                page.locator('#sales-store').select_option('California:1')
+                page.locator('#sales-store').select_option('Connect:1')
                 expect(page.locator('#sales-count')).to_have_text('1 STORES')
                 with page.expect_download() as download:
                     page.locator('#sales-excel').click()
@@ -166,7 +166,7 @@ def main():
                     CanvasRenderingContext2D.prototype.fillText=function(text,...rest){labels.push(text);return orig.call(this,text,...rest)};
                     salesDashboard.snapshot();CanvasRenderingContext2D.prototype.fillText=orig;return labels;}''')
                 assert 'DEALER' not in labels and 'MARKET' in labels
-                assert 'CALIFORNIA 1' in labels[0]
+                assert 'CONNECT 1' in labels[0]
                 page.locator('#sales-copy').click()
                 expect(page.locator('#sales-message')).to_contain_text('Snapshot copied')
                 assert page.evaluate("async()=> (await navigator.clipboard.read())[0].types.includes('image/png')")

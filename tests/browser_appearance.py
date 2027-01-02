@@ -36,7 +36,7 @@ def main():
                 page.locator('#login-username').fill('Mahee')
                 page.locator('#login-password').fill('TestPass123')
                 page.locator('#login-form button[type=submit]').click()
-                expect(page.locator('#sales-count')).to_have_text('60 STORES')
+                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.SALES_UPDATE_DEALERS)} STORES')
                 palette = lambda: page.evaluate("""() => ['body','.sidebar','.sales-hero'].map(s=>{
                     const css=getComputedStyle(document.querySelector(s));return css.backgroundColor+css.backgroundImage;
                 })""")
@@ -44,15 +44,15 @@ def main():
                     if mode == 'dark': page.locator('.topbar [data-theme-toggle]').click()
                     expect(page.locator('html')).to_have_attribute('data-theme', mode)
                     colors=[]
-                    for dealer in sales.COLORS:
+                    for dealer in sales.SALES_UPDATE_DEALERS:
                         page.locator('#sales-dealer').select_option(dealer)
                         expect(page.locator('#sales-count')).to_have_text('12 STORES')
                         expect(page.locator('html')).to_have_attribute('data-dealer', dealer)
                         colors.append(palette())
-                    assert all(len({c[i] for c in colors}) == 5 for i in range(3)), colors
+                    assert all(len({c[i] for c in colors}) == len(sales.SALES_UPDATE_DEALERS) for i in range(3)), colors
                     page.screenshot(path=str(ROOT/f'test-results/appearance-{mode}.png'), full_page=True)
                 page.reload()
-                expect(page.locator('#sales-count')).to_have_text('60 STORES')
+                expect(page.locator('#sales-count')).to_have_text(f'{12 * len(sales.SALES_UPDATE_DEALERS)} STORES')
                 expect(page.locator('html')).to_have_attribute('data-theme','dark')
                 expect(page.locator('#page-sales .sales-filters')).to_have_css('background-color','rgb(20, 34, 53)')
                 page.locator('#sales-dealer-trigger').click()
@@ -77,7 +77,7 @@ def main():
                 page.screenshot(path=str(ROOT/'test-results/appearance-mobile.png'),full_page=True)
                 assert not errors, errors
                 browser.close()
-                print('Appearance passed: five visible dealer palettes in both modes, persistence, dropdowns, report navigation, settings, mobile.')
+                print('Appearance passed: visible sales dealer palettes in both modes, persistence, dropdowns, report navigation, settings, mobile.')
         finally:
             server.shutdown(); server.server_close()
 

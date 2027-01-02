@@ -237,7 +237,7 @@ Keep answers proportionate: short for simple questions; concise steps or code wh
 Use action=sales only when the user wants you to retrieve saved sales/store performance data.
 Resolve sales follow-ups from recent context; use explicit dates, defaulting to yesterday only
 when no dates are supplied or established. Maximum range: 31 days.
-Allowed dealers: {', '.join(sales.COLORS)}. Empty dealer/market means all.
+Allowed dealers: {', '.join(sales.SALES_UPDATE_DEALERS)}. Empty dealer/market means all visible Sales Update stores.
 Market names must match the request, usually uppercase. start/end are YYYY-MM-DD strings.
 For action=sales, message briefly explains the delegation to Operations, never claims it finished.
 Only saved sales reporting is connected. Live payroll, commissions, targets, HR, invoices,
@@ -282,7 +282,7 @@ def parse_plan(raw):
             raise AIError('The AI Manager could not determine the dates. Specify YYYY-MM-DD dates.') from None
         if start > end or end > sales.today() or (end - start).days > 30:
             raise AIError('Sales assignments support up to 31 days, ending today or earlier.')
-        if plan['dealer'] not in ('', *sales.COLORS) or len(plan['market']) > 100:
+        if plan['dealer'] not in ('', *sales.SALES_UPDATE_DEALERS) or len(plan['market']) > 100:
             raise AIError('The AI Manager selected an invalid dealer or market. Specify the exact filter name.')
     return plan
 

@@ -112,6 +112,8 @@ For Vercel deployment, follow [VERCEL_AI_SETUP.md](VERCEL_AI_SETUP.md).
 
 ## Sales Update and parallel RT-POS imports
 
+Sales Update hides every store under the California dealer, including its Illinois stores, and every store whose Calling Tree carrier is Total Wireless. This applies to filters, totals, snapshots, and exports. The Calling Tree, Quota Update, store schedules, and source imports keep their full rosters.
+
 ### Calling Tree store list
 
 Open **Calling Tree** in the sidebar (or `https://internal.archetsolutions.com/#callingtree`). Admins can upload an `.xlsx` workbook up to 2 MB, preview its stores and dealer counts, then click **Use this Calling Tree**. Members can view the directory but cannot upload or replace it. The uploaded workbook replaces the complete store list across all dealers, while sales history stays intact. Store lists and their versions are stored in Supabase; the workbook is parsed as data and formulas are rejected.

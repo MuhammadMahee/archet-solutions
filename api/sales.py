@@ -45,6 +45,9 @@ SOURCES = {'connect': 'Connect', 'california': 'California', 'srh': 'SRH',
 ACTIVE_SOURCES = {k: v for k, v in SOURCES.items() if k not in RETIRED_SOURCES}
 COLORS = {'Connect': '#095570', 'California': '#a92d49',
           'ARM': '#176b56', 'ARBF': '#7646a5'}
+# Sales Update visibility is independent of the shared import and quota accounts.
+HIDDEN_SALES_DEALERS = frozenset({'California'})
+SALES_UPDATE_DEALERS = tuple(d for d in COLORS if d not in HIDDEN_SALES_DEALERS)
 METRICS = ('new_activation', 'upgrade', 'reactivation', 'bts', 'hsi',
            'accessory', 'total_boxes', 'qpay')
 COLUMNS = [('dealer', 'Dealer'), ('market', 'Market'), ('store', 'Store'),
@@ -384,9 +387,17 @@ def selected_market(filters):
     return next(iter(markets), '')
 
 
+def sales_update_store(store):
+    carrier = ' '.join((store.get('carrier') or '').split()).casefold()
+    return store['dealer'] not in HIDDEN_SALES_DEALERS and carrier != 'total wireless'
+
+
 def report_data(start, end, filters=None):
     filters = request.args if filters is None else filters
     market = selected_market(filters)
+    dealer = filters.get('dealer', '')
+    if dealer and dealer not in SALES_UPDATE_DEALERS:
+        raise PortalError('Dealer unavailable in Sales Update. Reload this browser tab to update the filters.')
     with connect() as conn, conn.transaction():
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         raw = conn.execute('''select p.*, (p.loaded_at<i.loaded_at or i.status='error') as stale
@@ -400,11 +411,12 @@ def report_data(start, end, filters=None):
     raw = scoped_rows(raw, 'source_id', SOURCES)
     imports = scoped_rows(imports, 'source_id', SOURCES)
     roster = scoped_rows(roster)
-    rows = restrict_to_roster(aggregate(raw),roster,catalog,imports,start,end)
-    dealer = filters.get('dealer', '')
-    if dealer and dealer not in COLORS:
-        raise PortalError('Unknown dealer.')
-    relevant = [i for i in imports if i['source_id'] in ACTIVE_SOURCES and (not dealer or SOURCES[i['source_id']] == dealer)]
+    visible = [store for store in roster if sales_update_store(store)]
+    rows = restrict_to_roster(aggregate(raw),visible,catalog,imports,start,end)
+    scope = dealer_scope()
+    dealers = [d for d in SALES_UPDATE_DEALERS if scope is None or d in scope]
+    sources = {s for s, d in ACTIVE_SOURCES.items() if d in dealers and (not dealer or d == dealer)}
+    relevant = [i for i in imports if i['source_id'] in sources]
     if dealer:
         rows = [r for r in rows if r['dealer'] == dealer]
     markets = sorted({r['market'] for r in rows})
@@ -415,15 +427,14 @@ def report_data(start, end, filters=None):
     if store_id:
         rows = [r for r in rows if r['dealer'] + ':' + r['store_id'] == store_id]
     total = ratios({k: sum((r[k] or 0) for r in rows) for k in METRICS})
-    scope = dealer_scope()
-    expected = sum(1 for s in ACTIVE_SOURCES if (scope is None or SOURCES[s] in scope) and (not dealer or SOURCES[s] == dealer)) * ((end - start).days + 1)
+    expected = len(sources) * ((end - start).days + 1)
     complete = sum(i['status'] == 'complete' for i in relevant)
     times = [i['loaded_at'] for i in relevant if i['loaded_at']]
     return {'rows': rows, 'metric_fills': metric_fills(rows), 'totals': total, 'markets': markets, 'stores': stores,
-            'dealers': [{'name': d, 'color': c} for d, c in COLORS.items() if scope is None or d in scope],
+            'dealers': [{'name': d, 'color': COLORS[d]} for d in dealers],
             'start': start.isoformat(), 'end': end.isoformat(), 'today': today().isoformat(),
             'calling_tree': {'active':bool(roster),'filename':roster[0]['filename'] if roster and scope is None else None,
-                             'stores':len(roster),'unmatched':sum(r.get('unmatched',False) for r in rows)},
+                             'stores':len(visible),'unmatched':sum(r.get('unmatched',False) for r in rows)},
             'coverage': {'complete': complete, 'expected': expected,
                          'retained': sum(i['retained_count'] for i in relevant),
                          'errors': sorted({SOURCES[i['source_id']] for i in relevant if i['status'] == 'error'})},
